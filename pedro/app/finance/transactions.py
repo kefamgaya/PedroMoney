@@ -47,6 +47,9 @@ class TransactionsService:
         await self._audit(doc, "create", data)
         return doc
 
+    async def get(self, document_id: str) -> dict:
+        return await self._repo.get(document_id)
+
     async def update(self, document_id: str, payload: TransactionUpdate) -> dict:
         existing = await self._repo.get(document_id)
         changes: dict = {}
@@ -74,6 +77,9 @@ class TransactionsService:
         existing = await self._repo.get(document_id)
         await self._repo.delete(document_id)
         await self._audit(existing, "delete", {"deleted": True})
+
+    async def list_recent(self, *, limit: int = 20, tx_type: str | None = None) -> list[dict]:
+        return await self._repo.list_recent(limit=limit, tx_type=tx_type)
 
     async def _audit(self, doc: dict, action: str, changes: dict) -> None:
         await write_audit_log(

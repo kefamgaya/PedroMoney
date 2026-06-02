@@ -55,7 +55,7 @@ def test_create_goal_input_validation() -> None:
 
 
 def test_update_settings_input_validation() -> None:
-    p = UpdateSettingsInput(roast_level=5, tone="bestie")
+    p = UpdateSettingsInput(roast_level=5, tone="bro")
     assert p.roast_enabled is None
     with pytest.raises(ValidationError):
         UpdateSettingsInput(tone="invalid")

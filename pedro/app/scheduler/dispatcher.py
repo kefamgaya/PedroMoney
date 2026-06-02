@@ -179,7 +179,7 @@ class MessageDispatcher:
 
 
 def _render_template(kind: str, payload: dict[str, Any]) -> str:
-    tone = payload.get("tone", "bestie")
+    tone = payload.get("tone", "bro")
     if kind == "threshold_warning":
         return threshold_warning(
             budget_status=payload.get("budget_status", {}), tone=tone

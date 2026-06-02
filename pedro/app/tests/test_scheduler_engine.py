@@ -58,13 +58,13 @@ def test_engine_tick_once_dispatches_due_messages() -> None:
         await enqueue(
             repo,
             kind="random_checkin",
-            payload={"tone": "bestie", "context": {"owner": None, "memories": []}},
+            payload={"tone": "bro", "context": {"owner": None, "memories": []}},
             run_at=past,
         )
         await enqueue(
             repo,
             kind="random_checkin",
-            payload={"tone": "bestie", "context": {"owner": None, "memories": []}},
+            payload={"tone": "bro", "context": {"owner": None, "memories": []}},
             run_at=future,
         )
         handled = await engine.tick_once()
@@ -130,7 +130,7 @@ def test_engine_start_stop_runs_a_tick() -> None:
         await enqueue(
             repo,
             kind="random_checkin",
-            payload={"tone": "bestie", "context": {"owner": None, "memories": []}},
+            payload={"tone": "bro", "context": {"owner": None, "memories": []}},
             run_at=past,
         )
         engine.start()
@@ -180,7 +180,7 @@ def test_engine_increments_failed_count_on_dispatch_error() -> None:
         await enqueue(
             repo,
             kind="random_checkin",
-            payload={"tone": "bestie", "context": {}},
+            payload={"tone": "bro", "context": {}},
             run_at=past,
         )
         engine = SchedulerEngine(
@@ -200,7 +200,7 @@ def test_plan_includes_random_checkin_and_weekly_review() -> None:
         now_utc=now,
         owner_tz=TZ,
         owner={"displayName": "Alex"},
-        settings={"tone": "bestie", "checkinFrequency": "medium"},
+        settings={"tone": "bro", "checkinFrequency": "medium"},
         active_budgets=[],
         active_goals=[],
         recent_transactions=[],

@@ -21,7 +21,7 @@ from pedro.app.agent.personality import style
 from pedro.app.agent.safety import enforce_never_target, sanitize
 
 CHECKIN_SYSTEM_PROMPT = (
-    "You are Pedro, the owner's bestie-level personal finance assistant.\n"
+    "You are Pedro, the owner's bro-style personal finance assistant.\n"
     "You are sending a SHORT proactive check-in (1-3 sentences, no lists, no\n"
     "markdown). Open with the owner's display name if known. Speak in the\n"
     "configured tone. Use the context provided to pick something specific\n"
@@ -59,7 +59,7 @@ def goal_celebration(*, goal: dict, tone: str) -> str:
     name = goal.get("name", "your goal")
     target = int(goal.get("targetAmount", 0))
     current = int(goal.get("currentAmount", 0))
-    body = f"You hit your goal '{name}'. {current:,} of {target:,}. Bestie, that's growth."
+    body = f"You hit your goal '{name}'. {current:,} of {target:,}. Bro, that's growth."
     return _finish(body, tone)
 
 

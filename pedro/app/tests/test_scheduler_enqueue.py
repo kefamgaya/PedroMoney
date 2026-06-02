@@ -35,13 +35,13 @@ def test_enqueue_writes_pending_row() -> None:
         repo = _repo()
         run_at = datetime.now(timezone.utc) + timedelta(minutes=5)
         doc = await enqueue(
-            repo, kind="greeting", payload={"tone": "bestie"}, run_at=run_at
+            repo, kind="greeting", payload={"tone": "bro"}, run_at=run_at
         )
         assert doc["$collectionId"] == COLLECTION_SCHEDULED_MESSAGES
         assert doc["status"] == "pending"
         assert doc["kind"] == "greeting"
         assert doc["attempts"] == 0
-        assert parse_payload(doc) == {"tone": "bestie"}
+        assert parse_payload(doc) == {"tone": "bro"}
 
     asyncio.run(run())
 

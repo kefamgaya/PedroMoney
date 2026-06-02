@@ -1,6 +1,6 @@
 import asyncio
 import os
-from datetime import date
+from datetime import date, datetime
 
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-token")
 os.environ.setdefault("TELEGRAM_WEBHOOK_SECRET", "super-secret")
@@ -47,10 +47,12 @@ from pedro.app.appwrite.repositories import (
 from pedro.app.finance.budgets import BudgetsService
 from pedro.app.finance.categories import CategoriesService
 from pedro.app.finance.goals import GoalsService
-from pedro.app.finance.reports import weekly_summary
+from pedro.app.finance.reports import period_summary, weekly_summary
 from pedro.app.finance.schemas import (
     BudgetCreate,
     GoalCreate,
+    TransactionCreate,
+    TransactionType,
 )
 from pedro.app.finance.transactions import TransactionsService
 from pedro.app.tests.stubs import StubDatabases
@@ -97,6 +99,9 @@ class _ReportProxy:
     async def weekly_summary(self) -> dict:
         return await weekly_summary(self._tx, self._b, self._g)
 
+    async def period_summary(self, *, period: str) -> dict:
+        return await period_summary(self._tx, self._b, self._g, period=period)
+
 
 def _orchestrator(db: StubDatabases, today: date | None = None) -> Orchestrator:
     _seed(db)
@@ -130,6 +135,8 @@ def _orchestrator(db: StubDatabases, today: date | None = None) -> Orchestrator:
         tools=registry,
         memory=memory,
         event_logger=event_logger,
+        transactions_service=tx_service,
+        goals_service=goal_service,
     )
 
 
@@ -230,12 +237,78 @@ def test_update_settings_lower_roast() -> None:
     )
 
 
-def test_bestie_chat() -> None:
+def test_bro_chat() -> None:
     db = StubDatabases()
     orch = _orchestrator(db)
     response = asyncio.run(orch.handle("hello there"))
     assert response.intent == Intent.BESTIE_CHAT
-    assert "yo" in response.text.lower() or "bestie" in response.text.lower() or "money" in response.text.lower()
+    assert "spend" in response.text.lower() or "budget" in response.text.lower()
+
+
+def test_add_transaction_missing_amount_asks_followup() -> None:
+    db = StubDatabases()
+    orch = _orchestrator(db)
+    response = asyncio.run(orch.handle("I bought lunch"))
+    assert response.intent == Intent.ADD_TRANSACTION
+    assert "need the amount" in response.text.lower()
+    tx_docs = [d for (c, _), d in db.docs.items() if c == COLLECTION_TRANSACTIONS]
+    assert tx_docs == []
+
+
+def test_period_summary_day() -> None:
+    db = StubDatabases()
+    orch = _orchestrator(db)
+    _, _, _, _, _, cats = _wire(db)
+    tx_service = TransactionsService(TransactionsRepository(db, "pedro_prod"), cats, "pedro_prod")
+    asyncio.run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=15000,
+                category="food",
+                date=datetime(2026, 6, 1, 12, 0),
+            )
+        )
+    )
+    response = asyncio.run(orch.handle("give me today's transaction summary"))
+    assert response.intent == Intent.PERIOD_SUMMARY
+    assert "transactions" in response.text.lower()
+
+
+def test_delete_last_transaction_requires_confirmation_then_deletes() -> None:
+    db = StubDatabases()
+    orch = _orchestrator(db)
+    _, _, _, _, _, cats = _wire(db)
+    tx_service = TransactionsService(TransactionsRepository(db, "pedro_prod"), cats, "pedro_prod")
+    doc = asyncio.run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=12000,
+                category="food",
+                date=datetime(2026, 6, 1, 12, 0),
+            )
+        )
+    )
+    prompt = asyncio.run(orch.handle("delete my last transaction"))
+    assert prompt.intent == Intent.DELETE_TRANSACTION
+    assert "reply 'yes'" in prompt.text.lower()
+    confirmed = asyncio.run(orch.handle("yes"))
+    assert confirmed.intent == Intent.DELETE_TRANSACTION
+    assert "deleted transaction" in confirmed.text.lower()
+    assert (COLLECTION_TRANSACTIONS, doc["$id"]) not in db.docs
+
+
+def test_delete_goal_can_be_cancelled() -> None:
+    db = StubDatabases()
+    orch = _orchestrator(db)
+    _, _, goal_service, _, _, _ = _wire(db)
+    goal = asyncio.run(goal_service.create(GoalCreate(name="Macbook", target_amount=2_000_000)))
+    prompt = asyncio.run(orch.handle("delete goal Macbook"))
+    assert prompt.intent == Intent.DELETE_GOAL
+    cancelled = asyncio.run(orch.handle("no"))
+    assert "canceled" in cancelled.text.lower()
+    assert (COLLECTION_GOALS, goal["$id"]) in db.docs
 
 
 def test_event_logged() -> None:

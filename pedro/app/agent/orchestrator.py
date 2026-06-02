@@ -44,6 +44,8 @@ class Orchestrator:
         tools: ToolRegistry,
         memory: Memory,
         event_logger: EventLogger,
+        transactions_service: Any | None = None,
+        goals_service: Any | None = None,
         llm: LLMClient | None = None,
         memory_extractor: "MemoryExtractor | None" = None,
     ) -> None:
@@ -52,13 +54,20 @@ class Orchestrator:
         self._tools = tools
         self._memory = memory
         self._events = event_logger
+        self._transactions = transactions_service
+        self._goals = goals_service
         self._llm = llm
         self._extractor = memory_extractor
+        self._pending_action: dict[str, Any] | None = None
 
     async def handle(self, text: str, *, update_id: str | None = None) -> AgentResponse:
         normalized = text.strip()
         if not normalized:
             return AgentResponse(text="", intent=Intent.UNKNOWN)
+
+        pending = await self._consume_pending_action(normalized)
+        if pending is not None:
+            return pending
 
         context = await self._context.load()
         intent = await self._classifier.classify(normalized)
@@ -72,6 +81,12 @@ class Orchestrator:
                 normalized,
                 default_currency=context.settings.get("defaultCurrency", "TZS"),
             )
+            if extraction.amount <= 0 or extraction.confidence < 0.5:
+                return AgentResponse(
+                    text=_clarify_transaction(extraction),
+                    intent=intent,
+                    source="template",
+                )
             payload = {
                 "type": extraction.type,
                 "amount": extraction.amount,
@@ -120,6 +135,13 @@ class Orchestrator:
             tool_results.append({"name": "get_weekly_summary", "result": result})
             tool_result_payload = result
 
+        elif intent == Intent.PERIOD_SUMMARY:
+            payload = {"period": _extract_period_token(normalized)}
+            tool_calls.append({"name": "get_period_summary", "args": payload})
+            result = await self._tools.call("get_period_summary", payload)
+            tool_results.append({"name": "get_period_summary", "result": result})
+            tool_result_payload = result
+
         elif intent == Intent.CREATE_GOAL:
             extraction = extract_goal(
                 normalized,
@@ -152,6 +174,14 @@ class Orchestrator:
             tool_results.append({"name": "update_settings", "result": result})
             tool_result_payload = result
 
+        elif intent == Intent.DELETE_TRANSACTION:
+            prompt = await self._prepare_transaction_delete(normalized)
+            return AgentResponse(text=prompt, intent=intent, source="template")
+
+        elif intent == Intent.DELETE_GOAL:
+            prompt = await self._prepare_goal_delete(normalized)
+            return AgentResponse(text=prompt, intent=intent, source="template")
+
         elif intent == Intent.CORRECTION:
             result = {"statuses": []}
             tool_result_payload = result
@@ -161,7 +191,7 @@ class Orchestrator:
 
         base = format_response(intent, tool_result_payload)
         if intent in (Intent.BESTIE_CHAT, Intent.UNKNOWN):
-            base = _bestie_reply(normalized)
+            base = _bro_reply(normalized)
 
         source = "template"
         llm_reply = await self._generate_reply_with_llm(
@@ -175,7 +205,7 @@ class Orchestrator:
             source = "llm"
 
         if source == "template":
-            tone = context.settings.get("tone", "bestie")
+            tone = _normalize_tone(context.settings.get("tone"))
             roast_level = int(context.settings.get("roastLevel", 3))
             roast_enabled = bool(context.settings.get("roastEnabled", True))
             topic = _topic_for_intent(intent, tool_result_payload)
@@ -229,7 +259,7 @@ class Orchestrator:
         if self._llm is None:
             return None
         try:
-            tone = context.settings.get("tone", "bestie")
+            tone = _normalize_tone(context.settings.get("tone"))
             roast_level = int(context.settings.get("roastLevel", 3))
             roast_enabled = bool(context.settings.get("roastEnabled", True))
             owner_name = (context.owner or {}).get("displayName") if context.owner else None
@@ -283,6 +313,88 @@ class Orchestrator:
             log.warning("llm_reply_failed", error=str(exc))
             return None
 
+    async def _consume_pending_action(self, text: str) -> AgentResponse | None:
+        if self._pending_action is None:
+            return None
+        if _is_confirm_no(text):
+            self._pending_action = None
+            return AgentResponse(
+                text="Cool, I canceled that delete, bro.",
+                intent=Intent.UNKNOWN,
+                source="template",
+            )
+        if not _is_confirm_yes(text):
+            return None
+        pending = self._pending_action
+        self._pending_action = None
+        try:
+            result = await self._tools.call(pending["tool_name"], pending["payload"])
+        except Exception as exc:
+            log.error("pending_action_failed", tool_name=pending["tool_name"], error=str(exc))
+            return AgentResponse(
+                text=f"I couldn't finish that delete: {exc}",
+                intent=pending["intent"],
+                source="template",
+            )
+        return AgentResponse(
+            text=format_response(pending["intent"], result),
+            intent=pending["intent"],
+            tool_calls=[{"name": pending["tool_name"], "args": pending["payload"]}],
+            tool_results=[{"name": pending["tool_name"], "result": result}],
+            source="template",
+        )
+
+    async def _prepare_transaction_delete(self, text: str) -> str:
+        if self._transactions is None:
+            return "Delete isn't wired yet on my side, bro."
+        tx_type = None
+        lowered = text.lower()
+        if "income" in lowered or "salary" in lowered:
+            tx_type = "income"
+        elif any(token in lowered for token in ("expense", "spent", "paid", "bought")):
+            tx_type = "expense"
+        amount = _extract_amount_hint(text)
+        category = _extract_category_mention(text)
+        recent = await self._transactions.list_recent(limit=20, tx_type=tx_type)
+        candidate = None
+        for tx in recent:
+            if amount is not None and int(tx.get("amount", 0)) != amount:
+                continue
+            if category is not None and tx.get("categoryId") != category:
+                continue
+            candidate = tx
+            break
+        if candidate is None and recent:
+            if amount is None and category is None and ("last" in lowered or tx_type is not None):
+                candidate = recent[0]
+        if candidate is None:
+            return "I couldn't find a matching transaction to delete, bro. Try 'delete my last transaction' or include the amount."
+        self._pending_action = {
+            "tool_name": "delete_transaction",
+            "payload": {"document_id": candidate["$id"]},
+            "intent": Intent.DELETE_TRANSACTION,
+        }
+        return (
+            f"Delete this transaction: {int(candidate.get('amount', 0)):,} {candidate.get('currency', 'TZS')} "
+            f"on {candidate.get('categoryId', 'unknown')}? Reply 'yes' to confirm or 'no' to cancel."
+        )
+
+    async def _prepare_goal_delete(self, text: str) -> str:
+        if self._goals is None:
+            return "Goal delete isn't wired yet on my side, bro."
+        name = _extract_goal_delete_name(text)
+        if not name:
+            return "Tell me which goal to delete, bro. Example: delete goal Macbook."
+        candidate = await self._goals.find_active_by_name(name)
+        if candidate is None:
+            return f"I couldn't find an active goal matching '{name}', bro."
+        self._pending_action = {
+            "tool_name": "delete_goal",
+            "payload": {"goal_id": candidate["$id"]},
+            "intent": Intent.DELETE_GOAL,
+        }
+        return f"Delete goal '{candidate.get('name', 'goal')}'? Reply 'yes' to confirm or 'no' to cancel."
+
 
 def _extract_category_mention(text: str) -> str | None:
     lowered = text.lower()
@@ -320,12 +432,75 @@ def _topic_for_intent(intent: Intent, tool_result: dict | None) -> str:
     return "default"
 
 
-def _bestie_reply(text: str) -> str:
+def _bro_reply(text: str) -> str:
     lowered = text.lower()
     if "hi" in lowered or "hello" in lowered or "hey" in lowered:
-        return "Yo. What did money do today?"
+        return "Yo bro. What did you spend today, or do you want a budget check?"
     if "thanks" in lowered or "thank you" in lowered:
-        return "Anytime, bestie."
+        return "Anytime, bro. Drop the next expense when it hits so I can track it."
     if "lol" in lowered or "haha" in lowered or "😂" in text:
-        return "Lol. Money is still watching though."
-    return "Noted. Tell me what you spent or what's on your mind."
+        return "Lol. Money is still watching though. What did that laugh cost us today?"
+    return "Noted. Tell me what you spent, what came in, or if you want a budget check."
+
+
+def _clarify_transaction(extraction) -> str:
+    if extraction.type == "income":
+        return "I can log that income, bro, but I still need the amount. Tell me how much came in."
+    category_hint = ""
+    if extraction.category not in {"other_expense", "other_income"}:
+        category_hint = f" on {extraction.category}"
+    return (
+        "I can log that expense"
+        f"{category_hint}, but I still need the amount. Tell me how much you spent."
+    )
+
+
+def _normalize_tone(value: Any) -> str:
+    if value == "bestie":
+        return "bro"
+    if value in {"gentle", "bro", "roast"}:
+        return str(value)
+    return "bro"
+
+
+def _extract_period_token(text: str) -> str:
+    lowered = text.lower()
+    if any(token in lowered for token in ("today", "daily", "day")):
+        return "day"
+    if any(token in lowered for token in ("month", "monthly")):
+        return "month"
+    return "week"
+
+
+def _is_confirm_yes(text: str) -> bool:
+    lowered = text.strip().lower()
+    return lowered in {"yes", "y", "confirm", "delete it", "do it", "proceed"}
+
+
+def _is_confirm_no(text: str) -> bool:
+    lowered = text.strip().lower()
+    return lowered in {"no", "n", "cancel", "stop", "dont", "don't"}
+
+
+def _extract_amount_hint(text: str) -> int | None:
+    import re
+
+    match = re.search(r"(\d+(?:\.\d+)?)\s*([kKmM]?)\b", text)
+    if not match:
+        return None
+    value = float(match.group(1))
+    suffix = match.group(2).lower()
+    if suffix == "k":
+        return int(value * 1_000)
+    if suffix == "m":
+        return int(value * 1_000_000)
+    return int(value)
+
+
+def _extract_goal_delete_name(text: str) -> str | None:
+    import re
+
+    match = re.search(r"(?:delete|remove)\s+(?:my\s+)?goal\s+(.+)$", text, flags=re.I)
+    if match:
+        return match.group(1).strip(" .!?")
+    return _extract_goal_name_mention(text)

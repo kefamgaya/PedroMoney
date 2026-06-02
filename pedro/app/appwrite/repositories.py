@@ -199,6 +199,14 @@ class TransactionsRepository(_BaseRepo):
             ]
         )
 
+    async def list_recent(self, *, limit: int = 20, tx_type: str | None = None) -> list[dict[str, Any]]:
+        from appwrite.query import Query
+
+        queries: list[Any] = [Query.order_desc("date"), Query.limit(limit)]
+        if tx_type is not None:
+            queries.insert(0, Query.equal("type", tx_type))
+        return await self.list(queries=queries)
+
 
 class CategoriesRepository(_BaseRepo):
     collection_id = COLLECTION_CATEGORIES

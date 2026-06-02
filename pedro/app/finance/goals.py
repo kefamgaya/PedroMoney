@@ -76,6 +76,20 @@ class GoalsService:
         active = await self._repo.list_active()
         return [await self.get_status(g["$id"]) for g in active]
 
+    async def delete(self, goal_id: str) -> dict:
+        existing = await self._repo.get(goal_id)
+        await self._repo.delete(goal_id)
+        await self._audit(existing, "delete", {"deleted": True})
+        return existing
+
+    async def find_active_by_name(self, name: str) -> dict[str, Any] | None:
+        lowered = name.lower().strip()
+        active = await self._repo.list_active()
+        for goal in active:
+            if lowered and lowered in goal.get("name", "").lower():
+                return goal
+        return None
+
     async def _audit(self, doc: dict, action: str, changes: dict) -> None:
         await write_audit_log(
             self._repo._db,

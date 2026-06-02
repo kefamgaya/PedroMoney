@@ -31,6 +31,17 @@ SETTINGS_HINTS = [
     r"\bresume\b",
 ]
 WEEKLY_HINTS = [r"\bweekly\b", r"\breview\b", r"\bhow (?:did|am i doing)\b", r"\bsummary\b"]
+SUMMARY_HINTS = [
+    r"\btoday\b",
+    r"\bdaily\b",
+    r"\bthis day\b",
+    r"\bthis month\b",
+    r"\bmonthly\b",
+    r"\bthis week\b",
+    r"\btransactions? summary\b",
+    r"\bspend(?:ing)? summary\b",
+]
+DELETE_HINTS = [r"\bdelete\b", r"\bremove\b", r"\berase\b"]
 CORRECTION_HINTS = [r"\bactually\b", r"\bcorrection\b", r"\bchange\b", r"\bfix\b", r"\bit was\b"]
 
 
@@ -65,11 +76,21 @@ def _rule_classify(text: str) -> Intent | None:
     lower = text.lower()
 
     if _any(lower, INCOME_HINTS) or _any(lower, EXPENSE_HINTS) or _any(lower, TRANSACTION_TRIGGERS):
-        if _extract_amount(text) is not None:
-            return Intent.ADD_TRANSACTION
+        return Intent.ADD_TRANSACTION
 
     if _any(lower, CORRECTION_HINTS) and _extract_amount(text) is not None:
         return Intent.CORRECTION
+
+    if _any(lower, DELETE_HINTS):
+        if "goal" in lower:
+            return Intent.DELETE_GOAL
+        if any(token in lower for token in ("transaction", "expense", "income", "spent", "paid", "bought", "last")):
+            return Intent.DELETE_TRANSACTION
+
+    if _any(lower, SUMMARY_HINTS) and any(
+        token in lower for token in ("spent", "spending", "transactions", "income", "expenses", "month", "today", "day")
+    ):
+        return Intent.PERIOD_SUMMARY
 
     if _any(lower, WEEKLY_HINTS):
         return Intent.WEEKLY_REVIEW

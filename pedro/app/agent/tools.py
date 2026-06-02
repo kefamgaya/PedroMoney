@@ -36,6 +36,12 @@ class GetWeeklySummaryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class GetPeriodSummaryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    period: str = Field(pattern="^(day|week|month)$")
+
+
 class CreateGoalInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -52,7 +58,19 @@ class UpdateSettingsInput(BaseModel):
     roast_enabled: bool | None = None
     roast_level: int | None = Field(default=None, ge=1, le=5)
     proactive_messages: bool | None = None
-    tone: str | None = Field(default=None, pattern="^(gentle|bestie|roast)$")
+    tone: str | None = Field(default=None, pattern="^(gentle|bro|roast)$")
+
+
+class DeleteTransactionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=128)
+
+
+class DeleteGoalInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal_id: str = Field(min_length=1, max_length=128)
 
 
 @dataclass
@@ -136,6 +154,9 @@ def build_default_registry(
     async def get_weekly_summary(_: GetWeeklySummaryInput) -> dict:
         return await report_service.weekly_summary()
 
+    async def get_period_summary(payload: GetPeriodSummaryInput) -> dict:
+        return await report_service.period_summary(period=payload.period)
+
     async def create_goal(payload: CreateGoalInput) -> dict:
         from pedro.app.finance.schemas import GoalCreate, GoalPriority
 
@@ -161,6 +182,14 @@ def build_default_registry(
         if payload.tone is not None:
             merged["tone"] = payload.tone
         return await settings_service.upsert_default(merged)
+
+    async def delete_transaction(payload: DeleteTransactionInput) -> dict:
+        existing = await transactions_service.get(payload.document_id)
+        await transactions_service.delete(payload.document_id)
+        return existing
+
+    async def delete_goal(payload: DeleteGoalInput) -> dict:
+        return await goals_service.delete(payload.goal_id)
 
     registry.register(
         Tool(
@@ -196,6 +225,14 @@ def build_default_registry(
     )
     registry.register(
         Tool(
+            name="get_period_summary",
+            description="Aggregate spending and income for a day, week, or month.",
+            input_model=GetPeriodSummaryInput,
+            handler=get_period_summary,
+        )
+    )
+    registry.register(
+        Tool(
             name="create_goal",
             description="Create a new savings goal.",
             input_model=CreateGoalInput,
@@ -208,6 +245,22 @@ def build_default_registry(
             description="Update tone, roast level, or proactive message preferences.",
             input_model=UpdateSettingsInput,
             handler=update_settings,
+        )
+    )
+    registry.register(
+        Tool(
+            name="delete_transaction",
+            description="Delete one transaction by document id.",
+            input_model=DeleteTransactionInput,
+            handler=delete_transaction,
+        )
+    )
+    registry.register(
+        Tool(
+            name="delete_goal",
+            description="Delete one goal by document id.",
+            input_model=DeleteGoalInput,
+            handler=delete_goal,
         )
     )
 

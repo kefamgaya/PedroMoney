@@ -8,8 +8,11 @@ class Intent(str, Enum):
     UPDATE_SETTINGS = "update_settings"
     BESTIE_CHAT = "bestie_chat"
     WEEKLY_REVIEW = "weekly_review"
+    PERIOD_SUMMARY = "period_summary"
     CORRECTION = "correction"
     GOAL_STATUS = "goal_status"
+    DELETE_TRANSACTION = "delete_transaction"
+    DELETE_GOAL = "delete_goal"
     UNKNOWN = "unknown"
 
 
@@ -22,4 +25,5 @@ COMMAND_TO_INTENT: dict[str, Intent] = {
     "/settings": Intent.UPDATE_SETTINGS,
     "/review": Intent.WEEKLY_REVIEW,
     "/weekly": Intent.WEEKLY_REVIEW,
+    "/summary": Intent.PERIOD_SUMMARY,
 }

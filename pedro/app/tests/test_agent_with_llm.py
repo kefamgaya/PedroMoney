@@ -37,7 +37,7 @@ from pedro.app.appwrite.repositories import (
 from pedro.app.finance.budgets import BudgetsService
 from pedro.app.finance.categories import CategoriesService
 from pedro.app.finance.goals import GoalsService
-from pedro.app.finance.reports import weekly_summary
+from pedro.app.finance.reports import period_summary, weekly_summary
 from pedro.app.finance.schemas import BudgetCreate
 from pedro.app.finance.transactions import TransactionsService
 from pedro.app.tests.stubs import StubDatabases
@@ -70,6 +70,9 @@ class _ReportProxy:
 
     async def weekly_summary(self) -> dict:
         return await weekly_summary(self._tx, self._b, self._g)
+
+    async def period_summary(self, *, period: str) -> dict:
+        return await period_summary(self._tx, self._b, self._g, period=period)
 
 
 def _build_orchestrator(db: StubDatabases, llm: StubLLM | None = None) -> Orchestrator:
@@ -112,6 +115,8 @@ def _build_orchestrator(db: StubDatabases, llm: StubLLM | None = None) -> Orches
         tools=registry,
         memory=memory,
         event_logger=event_logger,
+        transactions_service=tx_service,
+        goals_service=goal_service,
         llm=llm,
     )
 
@@ -125,7 +130,7 @@ def test_personality_prompt_contains_mode() -> None:
     assert "roast" in roast.lower()
     assert "Roast level is 5/5" in roast
 
-    disabled = build_personality_system_prompt(tone="bestie", roast_level=5, roast_enabled=False)
+    disabled = build_personality_system_prompt(tone="bro", roast_level=5, roast_enabled=False)
     assert "Roasts are disabled" in disabled
 
 
@@ -138,7 +143,7 @@ def test_intent_prompt_lists_allowed_intents() -> None:
 
 def test_orchestrator_uses_llm_when_configured() -> None:
     db = StubDatabases()
-    llm = StubLLM(scripted=["Yo, logged 45k on food. Discipline arc tomorrow, bestie."])
+    llm = StubLLM(scripted=["Yo, logged 45k on food. Discipline arc tomorrow, bro."])
     orch = _build_orchestrator(db, llm=llm)
     response = asyncio.run(orch.handle("I spent 45k on pizza"))
     assert response.source == "llm"
@@ -146,7 +151,7 @@ def test_orchestrator_uses_llm_when_configured() -> None:
     assert len(llm.calls) == 1
     messages = llm.calls[0]["messages"]
     assert messages[0]["role"] == "system"
-    assert "bestie" in messages[0]["content"]
+    assert "bro" in messages[0]["content"]
     assert "User said:" in messages[1]["content"]
     assert "Finance data" in messages[1]["content"]
     assert "amount" in messages[1]["content"]
@@ -159,7 +164,7 @@ def test_orchestrator_passes_tone_to_llm() -> None:
     orch = _build_orchestrator(db, llm=llm)
     asyncio.run(orch.handle("spent 25k on lunch"))
     system = llm.calls[0]["messages"][0]["content"]
-    assert "bestie" in system
+    assert "bro" in system
     assert "Roast level is 3/5" in system
 
 
@@ -259,6 +264,8 @@ def test_llm_receives_budget_context() -> None:
         tools=registry,
         memory=Memory(memories_repo),
         event_logger=EventLogger(events_repo),
+        transactions_service=tx_service,
+        goals_service=goal_service,
         llm=llm,
     )
 
@@ -271,7 +278,7 @@ def test_llm_receives_budget_context() -> None:
 def test_llm_strictly_uses_provided_numbers() -> None:
     """The system prompt forbids inventing numbers."""
     sys_prompt = build_personality_system_prompt(
-        tone="bestie", roast_level=3, roast_enabled=True
+        tone="bro", roast_level=3, roast_enabled=True
     )
     assert "Never invent or recompute numbers" in sys_prompt
     assert "If the data says a budget is at 40%, say 40%" in sys_prompt
@@ -322,6 +329,8 @@ def test_orchestrator_runs_memory_extractor_per_turn() -> None:
         tools=registry,
         memory=Memory(store=store),
         event_logger=EventLogger(events_repo),
+        transactions_service=tx_service,
+        goals_service=goal_service,
         llm=None,
         memory_extractor=extractor,
     )
@@ -345,7 +354,7 @@ def test_orchestrator_runs_memory_extractor_per_turn() -> None:
                 )
             ]
         )
-        resp = await orch.handle("I love pour-over coffee, bestie")
+        resp = await orch.handle("I love pour-over coffee, bro")
         assert resp.intent == Intent.BESTIE_CHAT
         items = await store.recent(limit=10)
         assert len(items) == 1

@@ -28,7 +28,7 @@ from pedro.app.finance.categories import (  # noqa: E402
 )
 from pedro.app.finance.goals import GoalsService  # noqa: E402
 from pedro.app.finance.insights import detect_spending_anomalies  # noqa: E402
-from pedro.app.finance.reports import weekly_summary  # noqa: E402
+from pedro.app.finance.reports import period_summary, weekly_summary  # noqa: E402
 from pedro.app.finance.schemas import (  # noqa: E402
     BudgetCreate,
     GoalCreate,
@@ -173,6 +173,61 @@ def test_transactions_delete_writes_audit() -> None:
     _run(service.delete(doc["$id"]))
     assert (COLLECTION_TRANSACTIONS, doc["$id"]) not in db.docs
     assert _audit_count(db, "transaction") == 2
+
+
+def test_goals_delete_writes_audit() -> None:
+    db = StubDatabases()
+    repo = GoalsRepository(db, "pedro_prod")
+    service = GoalsService(repo, "pedro_prod")
+    doc = _run(
+        service.create(
+            GoalCreate(name="Macbook", target_amount=2_000_000)
+        )
+    )
+    deleted = _run(service.delete(doc["$id"]))
+    assert deleted["name"] == "Macbook"
+    assert (COLLECTION_GOALS, doc["$id"]) not in db.docs
+    assert _audit_count(db, "goal") == 2
+
+
+def test_period_summary_day_and_month() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    tx_service = TransactionsService(tx_repo, categories, "pedro_prod")
+    budgets = BudgetsService(budget_repo, tx_repo, categories, "pedro_prod")
+    goals = GoalsService(goal_repo, "pedro_prod")
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=30000,
+                category="food",
+                date=datetime(2026, 6, 3, 12, 0),
+            )
+        )
+    )
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.INCOME,
+                amount=200000,
+                category="salary",
+                date=datetime(2026, 6, 1, 9, 0),
+            )
+        )
+    )
+    day = _run(period_summary(tx_repo, budgets, goals, period="day", today=date(2026, 6, 3)))
+    month = _run(period_summary(tx_repo, budgets, goals, period="month", today=date(2026, 6, 3)))
+    assert day["period"] == "day"
+    assert day["transaction_count"] == 1
+    assert day["total_spent"] == 30000
+    assert month["period"] == "month"
+    assert month["transaction_count"] == 2
+    assert month["total_income"] == 200000
 
 
 def test_budgets_get_status_math() -> None:

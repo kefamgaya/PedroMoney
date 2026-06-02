@@ -55,7 +55,7 @@ def _seed(db: StubDatabases) -> None:
         "$id": "default",
         "$collectionId": "settings",
         "key": "default",
-        "tone": "bestie",
+        "tone": "bro",
         "proactiveMessages": True,
         "checkinFrequency": "medium",
         "quietHoursStart": "00:00",

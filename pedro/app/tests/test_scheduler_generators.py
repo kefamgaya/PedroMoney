@@ -28,7 +28,7 @@ def test_threshold_warning_hard_limit() -> None:
             "spent": 110_000,
             "hard_limit": True,
         },
-        tone="bestie",
+        tone="bro",
     )
     assert "hard limit" in text.lower()
     assert "110,000" in text
@@ -52,7 +52,7 @@ def test_threshold_warning_no_flag_neutral() -> None:
             "budget": {"name": "Food", "amount": 100_000},
             "spent": 10_000,
         },
-        tone="bestie",
+        tone="bro",
     )
     assert "Budget update" in text
 
@@ -60,7 +60,7 @@ def test_threshold_warning_no_flag_neutral() -> None:
 def test_goal_celebration_uses_target_and_current() -> None:
     text = goal_celebration(
         goal={"name": "Macbook", "targetAmount": 2_000_000, "currentAmount": 2_000_000},
-        tone="bestie",
+        tone="bro",
     )
     assert "Macbook" in text
     assert "2,000,000" in text
@@ -76,7 +76,7 @@ def test_weekly_review_renders_summary() -> None:
                 {"name": "Macbook", "targetAmount": 2_000_000, "currentAmount": 1_200_000}
             ],
         },
-        tone="bestie",
+        tone="bro",
         owner_name="Alex",
     )
     assert "Alex" in text
@@ -97,7 +97,7 @@ def test_weekly_review_empty_goals_skips_bullets() -> None:
 
 def test_llm_checkin_returns_llm_reply() -> None:
     async def run() -> None:
-        llm = StubLLM(scripted=["Morning, bestie. Coffee budget at 60% — you okay with that?"])
+        llm = StubLLM(scripted=["Morning, bro. Coffee budget at 60% — you okay with that?"])
         text = await llm_checkin(
             llm,
             context={
@@ -111,10 +111,10 @@ def test_llm_checkin_returns_llm_reply() -> None:
                 "recent_transactions": [],
                 "last_user_messages": [],
             },
-            tone="bestie",
+            tone="bro",
         )
         assert "Coffee" in text
-        assert "Alex" in text or "bestie" in text.lower()
+        assert "Alex" in text or "bro" in text.lower()
 
     asyncio.run(run())
 
@@ -142,12 +142,12 @@ def test_llm_checkin_passes_context_to_llm() -> None:
                 ],
                 "last_user_messages": ["spent 5k on coffee"],
             },
-            tone="bestie",
+            tone="bro",
         )
         assert len(llm.calls) == 1
         sys_prompt = llm.calls[0]["messages"][0]["content"]
         user_prompt = llm.calls[0]["messages"][1]["content"]
-        assert "bestie" in sys_prompt.lower()
+        assert "bro" in sys_prompt.lower()
         assert "Alex" in user_prompt
         assert "loves pour-over" in user_prompt
         assert "Macbook" in user_prompt
@@ -160,7 +160,7 @@ def test_llm_checkin_returns_empty_when_llm_empty() -> None:
     async def run() -> None:
         llm = StubLLM(scripted=[""])
         text = await llm_checkin(
-            llm, context={"owner": None, "now": None}, tone="bestie"
+            llm, context={"owner": None, "now": None}, tone="bro"
         )
         assert text == ""
 
@@ -175,7 +175,7 @@ def test_llm_checkin_propagates_llm_exception() -> None:
 
         try:
             await llm_checkin(  # type: ignore[arg-type]
-                _Boom(), context={"owner": None, "now": None}, tone="bestie"
+                _Boom(), context={"owner": None, "now": None}, tone="bro"
             )
             assert False, "expected exception"
         except RuntimeError as exc:
@@ -194,7 +194,7 @@ def test_llm_checkin_truncates_memory_list() -> None:
                 "now": None,
                 "memories": [{"content": f"m{i}"} for i in range(50)],
             },
-            tone="bestie",
+            tone="bro",
         )
         user_prompt = llm.calls[0]["messages"][1]["content"]
         assert "m0" in user_prompt

@@ -58,14 +58,14 @@ def test_quiet_hours_from_settings_falls_back_on_garbage() -> None:
 def test_parse_settings_defaults_and_coercion() -> None:
     s = parse_settings({})
     assert s.proactive_messages is True
-    assert s.tone == "bestie"
+    assert s.tone == "bro"
     assert s.checkin_frequency == "medium"
     assert s.quiet_hours.start == time(22, 0)
 
 
 def test_parse_settings_rejects_unknown_tone() -> None:
     s = parse_settings({"tone": "shouty"})
-    assert s.tone == "bestie"
+    assert s.tone == "bro"
 
 
 def test_parse_settings_rejects_unknown_frequency() -> None:

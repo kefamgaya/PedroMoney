@@ -198,8 +198,10 @@ def extract_settings(text: str) -> dict:
             out["tone"] = "gentle"
         elif "roast" in lower:
             out["tone"] = "roast"
+        elif "bro" in lower:
+            out["tone"] = "bro"
         elif "bestie" in lower:
-            out["tone"] = "bestie"
+            out["tone"] = "bro"
     if "pause check" in lower or "no check" in lower:
         out["proactive_messages"] = False
     if "resume check" in lower or "start check" in lower:

@@ -70,6 +70,19 @@ def format_weekly_summary(result: dict) -> str:
     )
 
 
+def format_period_summary(result: dict) -> str:
+    spent = int(result.get("total_spent", 0))
+    income = int(result.get("total_income", 0))
+    net = int(result.get("net", income - spent))
+    count = int(result.get("transaction_count", 0))
+    top = result.get("top_categories", [])
+    top_str = ", ".join(f"{c['category']} {c['amount']:,}" for c in top[:3]) or "no expenses yet"
+    return (
+        f"{result.get('period_label')}: {count} transactions, spent {spent:,}, income {income:,}, net {net:,}.\n"
+        f"Top categories: {top_str}."
+    )
+
+
 def format_create_goal(result: dict) -> str:
     name = result.get("name", "Goal")
     target = int(result.get("targetAmount", 0))
@@ -78,7 +91,22 @@ def format_create_goal(result: dict) -> str:
 
 
 def format_update_settings(result: dict) -> str:
-    return f"Settings updated: tone={result.get('tone', 'bestie')}, roastLevel={result.get('roastLevel', 3)}."
+    tone = result.get("tone", "bro")
+    if tone == "bestie":
+        tone = "bro"
+    return f"Settings updated: tone={tone}, roastLevel={result.get('roastLevel', 3)}."
+
+
+def format_delete_transaction(result: dict) -> str:
+    amount = int(result.get("amount", 0))
+    currency = result.get("currency", "TZS")
+    category = result.get("categoryId", "unknown")
+    return f"Deleted transaction: {amount:,} {currency} on {category}."
+
+
+def format_delete_goal(result: dict) -> str:
+    name = result.get("name", "goal")
+    return f"Deleted goal: {name}."
 
 
 FORMATTERS = {
@@ -86,8 +114,11 @@ FORMATTERS = {
     Intent.ASK_BUDGET: format_budget_status,
     Intent.GOAL_STATUS: format_goal_status,
     Intent.WEEKLY_REVIEW: format_weekly_summary,
+    Intent.PERIOD_SUMMARY: format_period_summary,
     Intent.CREATE_GOAL: format_create_goal,
     Intent.UPDATE_SETTINGS: format_update_settings,
+    Intent.DELETE_TRANSACTION: format_delete_transaction,
+    Intent.DELETE_GOAL: format_delete_goal,
 }
 
 

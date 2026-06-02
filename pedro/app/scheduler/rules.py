@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from typing import Any
 
-VALID_TONES = {"gentle", "bestie", "roast"}
+VALID_TONES = {"gentle", "bro", "roast", "bestie"}
 VALID_FREQUENCIES = {"low", "medium", "high"}
 
 FREQUENCY_MIN_HOURS = {"low": 24, "medium": 12, "high": 6}
@@ -64,9 +64,7 @@ class OwnerSettings:
 def parse_settings(settings: dict[str, Any]) -> OwnerSettings:
     return OwnerSettings(
         proactive_messages=bool(settings.get("proactiveMessages", True)),
-        tone=str(settings.get("tone", "bestie"))
-        if settings.get("tone") in VALID_TONES
-        else "bestie",
+        tone=_normalize_tone(settings.get("tone")),
         checkin_frequency=_coalesce(settings.get("checkinFrequency"), "medium", VALID_FREQUENCIES),
         quiet_hours=QuietHours.from_settings(settings),
     )
@@ -129,3 +127,11 @@ def _parse_hhmm(value: Any) -> time:
             except ValueError:
                 pass
     return time(22, 0)
+
+
+def _normalize_tone(value: Any) -> str:
+    if value == "bestie":
+        return "bro"
+    if value in {"gentle", "bro", "roast"}:
+        return str(value)
+    return "bro"

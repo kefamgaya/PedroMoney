@@ -7,7 +7,7 @@ TONE_OPENERS = {
         "Just so you know, ",
         "Heads up: ",
     ],
-    "bestie": [
+    "bro": [
         "Bro, ",
         "Real talk: ",
         "Lowkey, ",
@@ -27,7 +27,7 @@ ROAST_LINES = {
     1: ["Just a tiny note.", "Heads up.", "Worth a look."],
     2: ["Real talk though.", "Lowkey though.", "Just saying."],
     3: ["Bro.", "Listen.", "Okay, real talk."],
-    4: ["Bestie, come on now.", "Discipline arc, please.", "We can do better."],
+    4: ["Bro, come on now.", "Discipline arc, please.", "We can do better."],
     5: [
         "Your wallet is crying.",
         "The savings account needs an exorcism.",
@@ -39,7 +39,7 @@ ROAST_LINES = {
 def opener_for(tone: str) -> str:
     import random
 
-    choices = TONE_OPENERS.get(tone, TONE_OPENERS["bestie"])
+    choices = TONE_OPENERS.get(tone, TONE_OPENERS["bro"])
     return random.choice(choices)
 
 
@@ -58,7 +58,7 @@ def style(text: str, *, tone: str, roast_level: int, prepend_opener: bool = True
     """
     if not prepend_opener:
         return text
-    if roast_level >= 4 and tone in ("bestie", "roast"):
+    if roast_level >= 4 and tone in ("bro", "roast"):
         return f"{roast_line_for(roast_level)} {text}"
     return f"{opener_for(tone)}{text}"
 

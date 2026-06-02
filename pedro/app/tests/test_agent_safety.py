@@ -54,12 +54,12 @@ def test_validate_financial_policy_flags_guarantee() -> None:
 
 
 def test_style_no_opener_when_disabled() -> None:
-    out = style("Logged it.", tone="bestie", roast_level=3, prepend_opener=False)
+    out = style("Logged it.", tone="bro", roast_level=3, prepend_opener=False)
     assert out == "Logged it."
 
 
 def test_style_adds_roast_line_for_high_level() -> None:
-    out = style("Watch the food budget.", tone="bestie", roast_level=5, prepend_opener=True)
+    out = style("Watch the food budget.", tone="bro", roast_level=5, prepend_opener=True)
     assert "Watch the food budget" in out
 
 

@@ -53,6 +53,11 @@ class _WeeklyReportProxy:
     async def weekly_summary(self) -> dict:
         return await weekly_summary(self._tx, self._b, self._g)
 
+    async def period_summary(self, *, period: str) -> dict:
+        from pedro.app.finance.reports import period_summary
+
+        return await period_summary(self._tx, self._b, self._g, period=period)
+
 
 _orchestrator: Orchestrator | None = None
 _llm: LLMClient | None = None
@@ -165,6 +170,8 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
         tools=registry,
         memory=memory,
         event_logger=event_logger,
+        transactions_service=tx_service,
+        goals_service=goal_service,
         llm=llm,
         memory_extractor=extractor,
     )

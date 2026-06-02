@@ -56,7 +56,7 @@ SCHEMAS: list[CollectionSchema] = [
         attributes=[
             Attribute("key", "string", size=64, default="default"),
             Attribute("agentName", "string", size=64, default="Pedro"),
-            Attribute("tone", "string", size=32, default="bestie"),
+            Attribute("tone", "string", size=32, default="bro"),
             Attribute("roastEnabled", "boolean", default=True),
             Attribute("roastLevel", "integer", default=3),
             Attribute("proactiveMessages", "boolean", default=True),

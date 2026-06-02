@@ -43,7 +43,7 @@ def test_render_template_text_threshold() -> None:
     text = render_template_text(
         "threshold_warning",
         {
-            "tone": "bestie",
+            "tone": "bro",
             "budget_status": {
                 "budget": {"name": "Food", "amount": 100_000},
                 "spent": 110_000,
@@ -67,7 +67,7 @@ def test_dispatch_template_threshold_marks_sent() -> None:
             repo,
             kind="threshold_warning",
             payload={
-                "tone": "bestie",
+                "tone": "bro",
                 "budget_status": {
                     "budget": {"name": "Food", "amount": 100_000},
                     "spent": 110_000,
@@ -96,7 +96,7 @@ def test_dispatch_template_weekly_review() -> None:
             repo,
             kind="weekly_review",
             payload={
-                "tone": "bestie",
+                "tone": "bro",
                 "owner_name": "Alex",
                 "summary": {
                     "total_income": 100,
@@ -134,7 +134,7 @@ def test_dispatch_checkin_calls_llm_and_sends() -> None:
             repo,
             kind="random_checkin",
             payload={
-                "tone": "bestie",
+                "tone": "bro",
                 "context": {
                     "owner": {"displayName": "Alex"},
                     "now": datetime.now(timezone.utc).isoformat(),
@@ -171,7 +171,7 @@ def test_dispatch_checkin_fails_when_no_llm() -> None:
             repo,
             kind="random_checkin",
             payload={
-                "tone": "bestie",
+                "tone": "bro",
                 "context": {"owner": None, "now": None, "memories": []},
             },
             run_at=datetime.now(timezone.utc),
@@ -201,7 +201,7 @@ def test_dispatch_checkin_fails_when_llm_returns_empty() -> None:
         doc = await enqueue(
             repo,
             kind="random_checkin",
-            payload={"tone": "bestie", "context": {"owner": None, "now": None, "memories": []}},
+            payload={"tone": "bro", "context": {"owner": None, "now": None, "memories": []}},
             run_at=datetime.now(timezone.utc),
         )
         status = await d.dispatch(doc)
@@ -229,7 +229,7 @@ def test_dispatch_checkin_requeues_on_llm_exception() -> None:
         doc = await enqueue(
             repo,
             kind="random_checkin",
-            payload={"tone": "bestie", "context": {"owner": None, "now": None, "memories": []}},
+            payload={"tone": "bro", "context": {"owner": None, "now": None, "memories": []}},
             run_at=datetime.now(timezone.utc),
         )
         status = await d.dispatch(doc)
@@ -245,7 +245,7 @@ def test_dispatch_checkin_reschedules_in_quiet_hours() -> None:
     async def run() -> None:
         repo = _repo()
         bot = _StubBot()
-        llm = StubLLM(scripted=["morning bestie"])
+        llm = StubLLM(scripted=["morning bro"])
         d = MessageDispatcher(
             bot=bot,
             repo=repo,
@@ -256,7 +256,7 @@ def test_dispatch_checkin_reschedules_in_quiet_hours() -> None:
         doc = await enqueue(
             repo,
             kind="random_checkin",
-            payload={"tone": "bestie", "context": {"owner": None, "now": None, "memories": []}},
+            payload={"tone": "bro", "context": {"owner": None, "now": None, "memories": []}},
             run_at=datetime.now(timezone.utc),
         )
         original_run_at = doc["scheduledFor"]
@@ -300,7 +300,7 @@ def test_dispatch_uses_custom_send_fn() -> None:
             repo,
             kind="goal_celebration",
             payload={
-                "tone": "bestie",
+                "tone": "bro",
                 "goal": {"name": "Macbook", "targetAmount": 100, "currentAmount": 100},
             },
             run_at=datetime.now(timezone.utc),
@@ -323,7 +323,7 @@ def test_dispatch_retries_then_succeeds() -> None:
             repo,
             kind="threshold_warning",
             payload={
-                "tone": "bestie",
+                "tone": "bro",
                 "budget_status": {
                     "budget": {"name": "Food", "amount": 100_000},
                     "spent": 110_000,
