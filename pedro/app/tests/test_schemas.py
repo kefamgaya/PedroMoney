@@ -5,7 +5,7 @@ from pedro.app.appwrite.schemas import Attribute, Index, SCHEMAS
 def test_all_collections_have_schema() -> None:
     schema_ids = {s.id for s in SCHEMAS}
     assert schema_ids == set(ALL_COLLECTIONS)
-    assert len(SCHEMAS) == 10
+    assert len(SCHEMAS) == 13
 
 
 def test_each_collection_has_attributes() -> None:

@@ -19,9 +19,12 @@ Use one Appwrite database, for example `pedro_prod`. This is a single-owner app,
 | `owner_profile`        | Finance profile, currency, timezone, Telegram id, onboarding status.    | `telegramChatId`                     |
 | `settings`             | Roast level, quiet hours, check-in frequency, privacy preferences.      | `key`                                |
 | `transactions`         | Expenses, income, transfers, adjustments from chat or manual entry.     | `date`, `category`, `type`           |
+| `expenses`             | Expense-only mirror collection for direct expense reads and automation.  | `date`, `category`, `merchant`       |
+| `income`               | Income-only mirror collection for direct income reads and automation.    | `date`, `category`, `merchant`       |
 | `categories`           | Personal and system categories such as food, transport, rent, salary.   | `slug`                               |
 | `budgets`              | Weekly, monthly, or custom category budgets.                            | `periodStart`, `periodEnd`           |
 | `goals`                | Savings targets, deadlines, priority, current amount, required pace.    | `status`, `deadline`                 |
+| `recurring_payments`   | Monthly subscriptions and repeating bills with next due dates.          | `status`, `nextDueDate`              |
 | `memories`             | Long-term facts, preferences, financial habits, tone preferences.       | `kind`, `importance`                 |
 | `conversation_events`  | Minimal chat events, intent, tool calls, response metadata.            | `createdAt`, `intent`                |
 | `scheduled_messages`   | Proactive check-ins, reminders, weekly reports, retries.                | `scheduledFor`, `status`             |
@@ -83,6 +86,46 @@ Use one Appwrite database, for example `pedro_prod`. This is a single-owner app,
 }
 ```
 
+### `expenses`
+
+```json
+{
+  "type": "expense",
+  "amount": 45000,
+  "currency": "TZS",
+  "categoryId": "food",
+  "merchant": "Pizza Hut",
+  "date": "2026-06-01",
+  "source": "telegram_text | receipt | manual",
+  "rawText": "Bro I spent 45k on pizza",
+  "confidence": 0.92,
+  "notes": "Dinner",
+  "isRecurring": false,
+  "createdAt": "datetime",
+  "updatedAt": "datetime"
+}
+```
+
+### `income`
+
+```json
+{
+  "type": "income",
+  "amount": 1200000,
+  "currency": "TZS",
+  "categoryId": "salary",
+  "merchant": "Employer",
+  "date": "2026-06-01",
+  "source": "telegram_text | receipt | manual",
+  "rawText": "Bro I got paid 1.2m salary",
+  "confidence": 0.95,
+  "notes": "June salary",
+  "isRecurring": false,
+  "createdAt": "datetime",
+  "updatedAt": "datetime"
+}
+```
+
 ### `budgets`
 
 ```json
@@ -113,6 +156,29 @@ Use one Appwrite database, for example `pedro_prod`. This is a single-owner app,
   "status": "active | completed | paused",
   "autoContributeAmount": 50000,
   "createdAt": "datetime"
+}
+```
+
+### `recurring_payments`
+
+```json
+{
+  "name": "Spotify",
+  "type": "expense | income | transfer | adjustment",
+  "amount": 15000,
+  "currency": "TZS",
+  "categoryId": "entertainment",
+  "merchant": "Spotify",
+  "billingCycle": "weekly | monthly | yearly | custom",
+  "intervalCount": 1,
+  "startDate": "2026-06-01",
+  "nextDueDate": "2026-07-01",
+  "lastPaidDate": "2026-06-01",
+  "status": "active | paused | cancelled",
+  "autoCreateTransaction": true,
+  "notes": "Family plan",
+  "createdAt": "datetime",
+  "updatedAt": "datetime"
 }
 ```
 

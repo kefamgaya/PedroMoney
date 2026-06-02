@@ -20,6 +20,10 @@ from pedro.app.scripts.setup_appwrite import (
     _parse_args as setup_parse_args,
     main as setup_main,
 )
+from pedro.app.scripts.setup_recurring_payments import (
+    _parse_args as setup_recurring_parse_args,
+    main as setup_recurring_main,
+)
 from pedro.app.scripts.teardown_appwrite import (
     _parse_args as teardown_parse_args,
     main as teardown_main,
@@ -129,6 +133,12 @@ def test_setup_parse_args_combined() -> None:
     assert args.verbose is True
 
 
+def test_setup_recurring_parse_args_combined() -> None:
+    args = setup_recurring_parse_args(["--dry-run", "-v"])
+    assert args.dry_run is True
+    assert args.verbose is True
+
+
 def test_teardown_parse_args_yes() -> None:
     args = teardown_parse_args(["--yes"])
     assert args.yes is True
@@ -197,6 +207,34 @@ def test_setup_dry_run_against_partial_stub(monkeypatch, capsys) -> None:
     for schema in SCHEMAS:
         if schema.id != "owner_profile":
             assert schema.id in captured.out
+
+
+def test_setup_recurring_dry_run_against_empty_stub(monkeypatch, capsys) -> None:
+    stub = _AppwriteStub()
+
+    def _get():
+        return stub
+
+    monkeypatch.setattr("pedro.app.scripts.setup_recurring_payments.get_databases", _get)
+    rc = setup_recurring_main(["--dry-run", "--verbose"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "Collection:        recurring_payments" in captured.out
+    assert "missing attrs" in captured.out
+
+
+def test_setup_recurring_live_creates_collection(monkeypatch, capsys) -> None:
+    stub = _AppwriteStub()
+
+    def _get():
+        return stub
+
+    monkeypatch.setattr("pedro.app.scripts.setup_recurring_payments.get_databases", _get)
+    rc = setup_recurring_main([])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "recurring_payments" in stub.collections
+    assert "ok   recurring_payments ready" in captured.out
 
 
 def test_teardown_dry_run_against_stub(monkeypatch, capsys) -> None:

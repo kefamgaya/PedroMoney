@@ -12,7 +12,9 @@ from pedro.app.appwrite.ids import (  # noqa: E402
     COLLECTION_AUDIT_LOGS,
     COLLECTION_BUDGETS,
     COLLECTION_CATEGORIES,
+    COLLECTION_EXPENSES,
     COLLECTION_GOALS,
+    COLLECTION_INCOME,
     COLLECTION_TRANSACTIONS,
 )
 from pedro.app.appwrite.repositories import (  # noqa: E402
@@ -110,7 +112,32 @@ def test_transactions_add_writes_audit_and_resolves_category() -> None:
     assert doc["categoryId"] == "food"
     assert doc["amount"] == 45000
     assert doc["type"] == "expense"
+    mirror = db.docs[(COLLECTION_EXPENSES, doc["$id"])]
+    assert mirror["amount"] == 45000
+    assert mirror["type"] == "expense"
     assert _audit_count(db, "transaction") == 1
+
+
+def test_income_add_mirrors_into_income_collection() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    repo = TransactionsRepository(db, "pedro_prod")
+    service = TransactionsService(repo, CategoriesService(CategoriesRepository(db, "pedro_prod")), "pedro_prod")
+    doc = _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.INCOME,
+                amount=1_200_000,
+                category="salary",
+                date=datetime(2026, 6, 1, 12, 0),
+                raw_text="got paid 1.2m salary",
+                confidence=0.98,
+            )
+        )
+    )
+    mirror = db.docs[(COLLECTION_INCOME, doc["$id"])]
+    assert mirror["amount"] == 1_200_000
+    assert mirror["type"] == "income"
 
 
 def test_transactions_add_idempotency_uses_key_as_doc_id() -> None:
@@ -152,7 +179,33 @@ def test_transactions_update_changes_only_supplied() -> None:
     assert updated["amount"] == 50000
     assert updated["notes"] == "dinner"
     assert updated["type"] == "expense"
+    mirror = db.docs[(COLLECTION_EXPENSES, doc["$id"])]
+    assert mirror["amount"] == 50000
+    assert mirror["notes"] == "dinner"
     assert _audit_count(db, "transaction") == 2
+
+
+def test_transactions_update_type_moves_between_mirror_collections() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    repo = TransactionsRepository(db, "pedro_prod")
+    service = TransactionsService(repo, CategoriesService(CategoriesRepository(db, "pedro_prod")), "pedro_prod")
+    doc = _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=45000,
+                category="food",
+                date=datetime(2026, 6, 1),
+            )
+        )
+    )
+    updated = _run(
+        service.update(doc["$id"], TransactionUpdate(type=TransactionType.INCOME, category="salary"))
+    )
+    assert updated["type"] == "income"
+    assert (COLLECTION_EXPENSES, doc["$id"]) not in db.docs
+    assert (COLLECTION_INCOME, doc["$id"]) in db.docs
 
 
 def test_transactions_delete_writes_audit() -> None:
@@ -172,6 +225,7 @@ def test_transactions_delete_writes_audit() -> None:
     )
     _run(service.delete(doc["$id"]))
     assert (COLLECTION_TRANSACTIONS, doc["$id"]) not in db.docs
+    assert (COLLECTION_EXPENSES, doc["$id"]) not in db.docs
     assert _audit_count(db, "transaction") == 2
 
 

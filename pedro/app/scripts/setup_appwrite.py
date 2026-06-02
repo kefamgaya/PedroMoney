@@ -38,6 +38,7 @@ from pedro.app.appwrite.migrations import (
     list_index_keys,
 )
 from pedro.app.appwrite.schemas import SCHEMAS
+from pedro.app.appwrite.seed import seed_categories
 from pedro.app.config import get_settings
 from pedro.app.logging_config import configure_logging, get_logger
 
@@ -113,6 +114,9 @@ async def _setup(databases: Databases, *, dry_run: bool = False, verbose: bool =
                     f"        idx   {i.key:<24} [{tag}] "
                     f"{i.type}({','.join(i.attributes)})"
                 )
+
+    seeded = await seed_categories(databases, database_id)
+    print(f"  ok   categories seed            created: {seeded}")
 
     print()
     summary = await _report(database_id)

@@ -13,7 +13,9 @@ from pedro.app.appwrite.ids import (
     COLLECTION_BUDGETS,
     COLLECTION_CATEGORIES,
     COLLECTION_CONVERSATION_EVENTS,
+    COLLECTION_EXPENSES,
     COLLECTION_GOALS,
+    COLLECTION_INCOME,
     COLLECTION_MEMORIES,
     COLLECTION_OWNER_PROFILE,
     COLLECTION_SCHEDULED_MESSAGES,
@@ -57,6 +59,9 @@ def _to_dict(doc: Any) -> dict[str, Any]:
     if doc is None:
         return {}
     if isinstance(doc, dict):
+        data = doc.get("data")
+        if isinstance(data, dict):
+            return {**doc, **data}
         return doc
     for method in ("to_dict", "model_dump", "dict"):
         fn = getattr(doc, method, None)
@@ -64,6 +69,9 @@ def _to_dict(doc: Any) -> dict[str, Any]:
             try:
                 result = fn()
                 if isinstance(result, dict):
+                    data = result.get("data")
+                    if isinstance(data, dict):
+                        return {**result, **data}
                     return result
             except Exception:
                 pass
@@ -208,6 +216,14 @@ class TransactionsRepository(_BaseRepo):
         return await self.list(queries=queries)
 
 
+class ExpensesRepository(_BaseRepo):
+    collection_id = COLLECTION_EXPENSES
+
+
+class IncomeRepository(_BaseRepo):
+    collection_id = COLLECTION_INCOME
+
+
 class CategoriesRepository(_BaseRepo):
     collection_id = COLLECTION_CATEGORIES
 
@@ -272,7 +288,7 @@ class ScheduledMessagesRepository(_BaseRepo):
         )
 
 
-def write_audit_log(
+async def write_audit_log(
     databases: Databases,
     database_id: str,
     *,
@@ -282,7 +298,8 @@ def write_audit_log(
     changes: dict[str, Any] | None = None,
     actor: str = "pedro-bot",
 ) -> dict[str, Any]:
-    return databases.create_document(
+    result = await _call(
+        databases.create_document,
         database_id=database_id,
         collection_id=COLLECTION_AUDIT_LOGS,
         document_id=ID.unique(),
@@ -295,3 +312,4 @@ def write_audit_log(
             "createdAt": _now(),
         },
     )
+    return _to_dict(result)

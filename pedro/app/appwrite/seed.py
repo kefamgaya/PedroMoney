@@ -4,6 +4,7 @@ from appwrite.id import ID
 from appwrite.services.databases import Databases
 
 from pedro.app.appwrite.ids import COLLECTION_CATEGORIES
+from pedro.app.appwrite.repositories import _call
 from pedro.app.appwrite.repositories import CategoriesRepository
 from pedro.app.logging_config import get_logger
 
@@ -52,12 +53,13 @@ async def seed_categories(databases: Databases, database_id: str) -> int:
 async def _find_by_slug(databases: Databases, database_id: str, slug: str) -> dict | None:
     from appwrite.query import Query
 
-    result = await databases.list_documents(
+    result = await _call(
+        databases.list_documents,
         database_id=database_id,
         collection_id=COLLECTION_CATEGORIES,
         queries=[Query.equal("slug", slug)],
     )
-    docs = result.get("documents", [])
+    docs = result.get("documents", []) if isinstance(result, dict) else getattr(result, "documents", [])
     return docs[0] if docs else None
 
 
