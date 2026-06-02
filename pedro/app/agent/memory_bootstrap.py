@@ -50,6 +50,10 @@ def _ensure_payload_indexes(qdrant_client, *, collection_name: str) -> None:
         {"field_name": "kind", "field_schema": PayloadSchemaType.KEYWORD},
         {"field_name": "content_hash", "field_schema": PayloadSchemaType.KEYWORD},
         {"field_name": "created_at", "field_schema": PayloadSchemaType.DATETIME},
+        {"field_name": "role", "field_schema": PayloadSchemaType.KEYWORD},
+        {"field_name": "chat_id", "field_schema": PayloadSchemaType.KEYWORD},
+        {"field_name": "intent", "field_schema": PayloadSchemaType.KEYWORD},
+        {"field_name": "expires_at", "field_schema": PayloadSchemaType.DATETIME},
     ]
     for ix in indexes:
         try:

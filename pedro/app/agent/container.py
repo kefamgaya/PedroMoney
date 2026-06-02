@@ -110,14 +110,14 @@ def build_memory_store(llm: LLMClient | None) -> MemoryStore:
 
 
 def build_memory_extractor(
-    llm: LLMClient | None, store: MemoryStore
+    llm: LLMClient | None, store: MemoryStore, *, chat_id: str = "owner"
 ) -> MemoryExtractor | None:
     global _memory_extractor
     if _memory_extractor is not None:
         return _memory_extractor
     if llm is None:
         return None
-    _memory_extractor = MemoryExtractor(llm, store)
+    _memory_extractor = MemoryExtractor(llm, store, chat_id=chat_id)
     return _memory_extractor
 
 
@@ -125,6 +125,7 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
     settings = get_settings()
     db = get_databases()
     db_id = settings.appwrite_database_id
+    chat_id = str(settings.pedro_owner_chat_id)
 
     cats = CategoriesService(CategoriesRepository(db, db_id))
     tx_repo = TransactionsRepository(db, db_id)
@@ -148,21 +149,23 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
         report_service=report_service,
     )
 
+    if llm is None:
+        llm = build_llm()
+
+    memory_store = build_memory_store(llm)
+    memory = Memory(repo=memories_repo, store=memory_store, chat_id=chat_id)
+    event_logger = EventLogger(events_repo)
+    extractor = build_memory_extractor(llm, memory_store, chat_id=chat_id)
+
     context_loader = ContextLoader(
         owner_repo=owner_repo,
         settings_repo=settings_repo,
         budgets_service=budget_service,
         goals_service=goal_service,
         memories_repo=memories_repo,
+        memory=memory,
+        chat_id=chat_id,
     )
-
-    if llm is None:
-        llm = build_llm()
-
-    memory_store = build_memory_store(llm)
-    memory = Memory(repo=memories_repo, store=memory_store)
-    event_logger = EventLogger(events_repo)
-    extractor = build_memory_extractor(llm, memory_store)
 
     return Orchestrator(
         context_loader=context_loader,

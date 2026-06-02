@@ -51,11 +51,13 @@ def test_extract_writes_memories_from_llm_output() -> None:
         )
         store = InMemoryMemoryStore(embedding=_embedder())
         extractor = MemoryExtractor(llm, store)
-        ids = await extractor.extract_and_store("user message", source_event_id="evt-1")
-        assert len(ids) == 2
+        result = await extractor.extract_and_store("user message", source_event_id="evt-1")
+        assert len(result["fact_ids"]) == 2
+        assert result["turn_id"]
         items = await store.recent(limit=10)
-        assert {i.kind for i in items} == {"preference", "goal"}
-        assert all(i.source_event_id == "evt-1" for i in items)
+        assert {i.kind for i in items} == {"preference", "goal", "turn"}
+        facts = [i for i in items if i.kind != "turn"]
+        assert all(i.source_event_id == "evt-1" for i in facts)
 
     asyncio.run(run())
 
@@ -78,12 +80,13 @@ def test_extract_dedupes_against_recent_hash() -> None:
         )
         store = InMemoryMemoryStore(embedding=_embedder())
         extractor = MemoryExtractor(llm, store)
-        ids1 = await extractor.extract_and_store("first turn")
-        ids2 = await extractor.extract_and_store("second turn")
-        assert len(ids1) == 1
-        assert ids2 == []
+        result1 = await extractor.extract_and_store("first turn")
+        result2 = await extractor.extract_and_store("second turn")
+        assert len(result1["fact_ids"]) == 1
+        assert result2["fact_ids"] == []
         items = await store.recent(limit=10)
-        assert len(items) == 1
+        facts = [i for i in items if i.kind == "preference"]
+        assert len(facts) == 1
 
     asyncio.run(run())
 
@@ -104,10 +107,11 @@ def test_extract_skips_invalid_kinds_and_importance() -> None:
         )
         store = InMemoryMemoryStore(embedding=_embedder())
         extractor = MemoryExtractor(llm, store, max_memories=4)
-        ids = await extractor.extract_and_store("user")
-        assert len(ids) == 1
+        result = await extractor.extract_and_store("user")
+        assert len(result["fact_ids"]) == 1
         items = await store.recent(limit=10)
-        assert items[0].content == "valid one"
+        facts = [i for i in items if i.kind == "preference"]
+        assert facts[0].content == "valid one"
 
     asyncio.run(run())
 
@@ -129,8 +133,8 @@ def test_extract_caps_at_max_memories() -> None:
         )
         store = InMemoryMemoryStore(embedding=_embedder())
         extractor = MemoryExtractor(llm, store, max_memories=2)
-        ids = await extractor.extract_and_store("user")
-        assert len(ids) == 2
+        result = await extractor.extract_and_store("user")
+        assert len(result["fact_ids"]) == 2
 
     asyncio.run(run())
 
@@ -140,10 +144,11 @@ def test_extract_handles_invalid_json() -> None:
         llm = StubLLM(scripted=["not json at all"])
         store = InMemoryMemoryStore(embedding=_embedder())
         extractor = MemoryExtractor(llm, store)
-        ids = await extractor.extract_and_store("user")
-        assert ids == []
+        result = await extractor.extract_and_store("user")
+        assert result["fact_ids"] == []
+        assert result["turn_id"]
         items = await store.recent(limit=10)
-        assert items == []
+        assert all(i.kind == "turn" for i in items)
 
     asyncio.run(run())
 
@@ -157,10 +162,11 @@ def test_extract_recovers_from_embedded_json_in_prose() -> None:
         )
         store = InMemoryMemoryStore(embedding=_embedder())
         extractor = MemoryExtractor(llm, store)
-        ids = await extractor.extract_and_store("user")
-        assert len(ids) == 1
+        result = await extractor.extract_and_store("user")
+        assert len(result["fact_ids"]) == 1
         items = await store.recent(limit=10)
-        assert items[0].content == "runs 3x a week"
+        facts = [i for i in items if i.kind == "habit"]
+        assert facts[0].content == "runs 3x a week"
 
     asyncio.run(run())
 
@@ -173,7 +179,44 @@ def test_extract_swallows_llm_error() -> None:
 
         store = InMemoryMemoryStore(embedding=_embedder())
         extractor = MemoryExtractor(_Boom(), store)  # type: ignore[arg-type]
-        ids = await extractor.extract_and_store("user")
-        assert ids == []
+        result = await extractor.extract_and_store("user")
+        assert result["fact_ids"] == []
+        assert result["turn_id"]
+        items = await store.recent(limit=10)
+        assert any(i.kind == "turn" and i.content == "user" for i in items)
+
+    asyncio.run(run())
+
+
+def test_extract_importance_scales_by_intent() -> None:
+    async def run() -> None:
+        llm = StubLLM(scripted=["not json"])
+        store = InMemoryMemoryStore(embedding=_embedder())
+        extractor = MemoryExtractor(llm, store)
+
+        await extractor.extract_and_store("just chatting", intent="bestie_chat")
+        await extractor.extract_and_store("spent 5k on lunch", intent="add_transaction")
+
+        items = await store.recent(limit=10)
+        turns = {i.content: i for i in items if i.kind == "turn"}
+        assert turns["just chatting"].importance == 2
+        assert turns["spent 5k on lunch"].importance == 4
+
+    asyncio.run(run())
+
+
+def test_store_assistant_turn_records_role() -> None:
+    async def run() -> None:
+        llm = StubLLM(scripted=["not json"])
+        store = InMemoryMemoryStore(embedding=_embedder())
+        extractor = MemoryExtractor(llm, store)
+        turn_id = await extractor.store_assistant_turn("Logged it, bro", intent="add_transaction")
+        assert turn_id
+        items = await store.recent(limit=10)
+        turns = [i for i in items if i.kind == "turn"]
+        assert len(turns) == 1
+        assert turns[0].role == "assistant"
+        assert turns[0].content == "Logged it, bro"
+        assert turns[0].importance == 2
 
     asyncio.run(run())

@@ -185,7 +185,15 @@ def test_setup_creates_collection_when_missing(monkeypatch, capsys) -> None:
     assert stub.created[0]["name"] == "pedro_memories"
     assert stub.created[0]["size"] == 1536
     field_names = {ix["field"] for ix in stub.indexes}
-    assert field_names == {"kind", "content_hash", "created_at"}
+    assert field_names == {
+        "kind",
+        "content_hash",
+        "created_at",
+        "role",
+        "chat_id",
+        "intent",
+        "expires_at",
+    }
 
 
 def test_setup_is_idempotent(monkeypatch) -> None:

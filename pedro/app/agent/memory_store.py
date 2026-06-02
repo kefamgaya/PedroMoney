@@ -2,6 +2,14 @@
 
 `MemoryStore` is a Protocol so we can swap Qdrant for Appwrite's vector DB
 or an in-memory fake for tests. `QdrantMemoryStore` is the production impl.
+
+Two kinds of records live in the same collection:
+
+- ``kind="turn"`` — raw user/assistant messages, scoped by ``chat_id`` and
+  tagged with ``role`` + ``intent``. Importance 1–4, default TTL 30 days.
+  This is what gives Pedro real conversation memory.
+- ``kind="fact"`` — durable extracted facts (preference, goal, habit,
+  boundary, finance fact). Long-lived, deduped by content hash.
 """
 
 from __future__ import annotations
@@ -18,6 +26,11 @@ from pedro.app.logging_config import get_logger
 log = get_logger("pedro.memory_store")
 
 
+TURN_TTL_SECONDS = 30 * 24 * 60 * 60
+DEFAULT_TURN_IMPORTANCE = 2
+TRANSACTIONAL_TURN_IMPORTANCE = 4
+
+
 @dataclass
 class MemoryItem:
     id: str
@@ -27,6 +40,9 @@ class MemoryItem:
     created_at: str
     expires_at: str | None = None
     source_event_id: str | None = None
+    role: str | None = None
+    chat_id: str | None = None
+    intent: str | None = None
     score: float | None = None
 
 
@@ -39,6 +55,9 @@ class MemoryStore(Protocol):
         importance: int,
         source_event_id: str | None = None,
         expires_at: str | None = None,
+        role: str | None = None,
+        chat_id: str | None = None,
+        intent: str | None = None,
     ) -> str: ...
 
     async def search(
@@ -48,9 +67,16 @@ class MemoryStore(Protocol):
         top_k: int = 5,
         kind: str | None = None,
         min_importance: int | None = None,
+        chat_id: str | None = None,
     ) -> list[MemoryItem]: ...
 
-    async def recent(self, *, limit: int = 10, kind: str | None = None) -> list[MemoryItem]: ...
+    async def recent(
+        self, *, limit: int = 10, kind: str | None = None, chat_id: str | None = None
+    ) -> list[MemoryItem]: ...
+
+    async def recent_turns(
+        self, *, chat_id: str, limit: int = 10
+    ) -> list[MemoryItem]: ...
 
     async def find_recent_by_hash(
         self, content_hash: str, *, within_seconds: int
@@ -59,6 +85,23 @@ class MemoryStore(Protocol):
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _iso_in(seconds: int) -> str:
+    from datetime import timedelta
+
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def _is_expired(payload: dict[str, Any]) -> bool:
+    expires_at = payload.get("expires_at")
+    if not expires_at:
+        return False
+    try:
+        ts = datetime.fromisoformat(expires_at.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return False
+    return ts < datetime.now(timezone.utc).timestamp()
 
 
 class QdrantMemoryStore:
@@ -79,6 +122,9 @@ class QdrantMemoryStore:
         importance: int,
         source_event_id: str | None = None,
         expires_at: str | None = None,
+        role: str | None = None,
+        chat_id: str | None = None,
+        intent: str | None = None,
     ) -> str:
         from qdrant_client.models import PointStruct
 
@@ -95,6 +141,12 @@ class QdrantMemoryStore:
             payload["source_event_id"] = source_event_id
         if expires_at is not None:
             payload["expires_at"] = expires_at
+        if role is not None:
+            payload["role"] = role
+        if chat_id is not None:
+            payload["chat_id"] = chat_id
+        if intent is not None:
+            payload["intent"] = intent
         point = PointStruct(id=point_id, vector=vector, payload=payload)
         self._client.upsert(collection_name=self._collection, points=[point], wait=True)
         return point_id
@@ -106,8 +158,14 @@ class QdrantMemoryStore:
         top_k: int = 5,
         kind: str | None = None,
         min_importance: int | None = None,
+        chat_id: str | None = None,
     ) -> list[MemoryItem]:
-        from qdrant_client.models import FieldCondition, Filter, MatchValue, Range
+        from qdrant_client.models import (
+            FieldCondition,
+            Filter,
+            MatchValue,
+            Range,
+        )
 
         vector = await self._embedding.embed(query)
         must: list[FieldCondition] = []
@@ -117,6 +175,8 @@ class QdrantMemoryStore:
             must.append(
                 FieldCondition(key="importance", range=Range(gte=min_importance))
             )
+        if chat_id is not None:
+            must.append(FieldCondition(key="chat_id", match=MatchValue(value=chat_id)))
         query_filter = Filter(must=must) if must else None
         hits = self._client.search(
             collection_name=self._collection,
@@ -125,24 +185,51 @@ class QdrantMemoryStore:
             limit=top_k,
             with_payload=True,
         )
-        return [self._to_item(h) for h in hits]
+        return [self._to_item(h) for h in hits if not _is_expired(h.payload or {})]
 
-    async def recent(self, *, limit: int = 10, kind: str | None = None) -> list[MemoryItem]:
+    async def recent(
+        self, *, limit: int = 10, kind: str | None = None, chat_id: str | None = None
+    ) -> list[MemoryItem]:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
 
         must: list[FieldCondition] = []
         if kind is not None:
             must.append(FieldCondition(key="kind", match=MatchValue(value=kind)))
+        if chat_id is not None:
+            must.append(FieldCondition(key="chat_id", match=MatchValue(value=chat_id)))
         query_filter = Filter(must=must) if must else None
         points, _ = self._client.scroll(
             collection_name=self._collection,
             scroll_filter=query_filter,
-            limit=limit,
+            limit=max(limit * 4, 50),
             with_payload=True,
             with_vectors=False,
         )
-        points.sort(key=lambda p: p.payload.get("created_at", ""), reverse=True)
-        return [self._to_item(p, include_score=False) for p in points]
+        live = [p for p in points if not _is_expired(p.payload or {})]
+        live.sort(key=lambda p: p.payload.get("created_at", ""), reverse=True)
+        return [self._to_item(p, include_score=False) for p in live[:limit]]
+
+    async def recent_turns(
+        self, *, chat_id: str, limit: int = 10
+    ) -> list[MemoryItem]:
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        query_filter = Filter(
+            must=[
+                FieldCondition(key="kind", match=MatchValue(value="turn")),
+                FieldCondition(key="chat_id", match=MatchValue(value=chat_id)),
+            ]
+        )
+        points, _ = self._client.scroll(
+            collection_name=self._collection,
+            scroll_filter=query_filter,
+            limit=max(limit * 4, 50),
+            with_payload=True,
+            with_vectors=False,
+        )
+        live = [p for p in points if not _is_expired(p.payload or {})]
+        live.sort(key=lambda p: p.payload.get("created_at", ""))
+        return [self._to_item(p, include_score=False) for p in live[-limit:]]
 
     async def find_recent_by_hash(
         self, content_hash: str, *, within_seconds: int
@@ -167,7 +254,7 @@ class QdrantMemoryStore:
                 ts = datetime.fromisoformat(created_at.replace("Z", "+00:00")).timestamp()
             except Exception:
                 continue
-            if ts >= cutoff:
+            if ts >= cutoff and not _is_expired(p.payload or {}):
                 out.append(self._to_item(p, include_score=False))
         return out
 
@@ -181,6 +268,9 @@ class QdrantMemoryStore:
             created_at=payload.get("created_at", ""),
             expires_at=payload.get("expires_at"),
             source_event_id=payload.get("source_event_id"),
+            role=payload.get("role"),
+            chat_id=payload.get("chat_id"),
+            intent=payload.get("intent"),
             score=float(hit.score) if include_score and getattr(hit, "score", None) is not None else None,
         )
 
@@ -202,6 +292,9 @@ class InMemoryMemoryStore:
         importance: int,
         source_event_id: str | None = None,
         expires_at: str | None = None,
+        role: str | None = None,
+        chat_id: str | None = None,
+        intent: str | None = None,
     ) -> str:
         item_id = str(uuid.uuid4())
         content_hash = EmbeddingClient.hash_content(content)
@@ -213,6 +306,9 @@ class InMemoryMemoryStore:
             created_at=_now_iso(),
             expires_at=expires_at,
             source_event_id=source_event_id,
+            role=role,
+            chat_id=chat_id,
+            intent=intent,
         )
         self._items[item_id] = item
         self._hash_to_ids.setdefault(content_hash, set()).add(item_id)
@@ -229,6 +325,7 @@ class InMemoryMemoryStore:
         top_k: int = 5,
         kind: str | None = None,
         min_importance: int | None = None,
+        chat_id: str | None = None,
     ) -> list[MemoryItem]:
         if not self._items:
             return []
@@ -238,9 +335,13 @@ class InMemoryMemoryStore:
             qvec = [0.0] * 8
         scored: list[tuple[float, MemoryItem]] = []
         for item in self._items.values():
+            if _is_expired(_payload(item)):
+                continue
             if kind is not None and item.kind != kind:
                 continue
             if min_importance is not None and item.importance < min_importance:
+                continue
+            if chat_id is not None and item.chat_id != chat_id:
                 continue
             vec = self._vectors.get(item.id)
             if vec is None:
@@ -259,15 +360,39 @@ class InMemoryMemoryStore:
                     created_at=item.created_at,
                     expires_at=item.expires_at,
                     source_event_id=item.source_event_id,
+                    role=item.role,
+                    chat_id=item.chat_id,
+                    intent=item.intent,
                     score=score,
                 )
             )
         return out
 
-    async def recent(self, *, limit: int = 10, kind: str | None = None) -> list[MemoryItem]:
-        items = [i for i in self._items.values() if kind is None or i.kind == kind]
+    async def recent(
+        self, *, limit: int = 10, kind: str | None = None, chat_id: str | None = None
+    ) -> list[MemoryItem]:
+        items = [
+            i
+            for i in self._items.values()
+            if (kind is None or i.kind == kind)
+            and (chat_id is None or i.chat_id == chat_id)
+            and not _is_expired(_payload(i))
+        ]
         items.sort(key=lambda i: i.created_at, reverse=True)
         return items[:limit]
+
+    async def recent_turns(
+        self, *, chat_id: str, limit: int = 10
+    ) -> list[MemoryItem]:
+        items = [
+            i
+            for i in self._items.values()
+            if i.kind == "turn"
+            and i.chat_id == chat_id
+            and not _is_expired(_payload(i))
+        ]
+        items.sort(key=lambda i: i.created_at)
+        return items[-limit:]
 
     async def find_recent_by_hash(
         self, content_hash: str, *, within_seconds: int
@@ -277,7 +402,7 @@ class InMemoryMemoryStore:
         out: list[MemoryItem] = []
         for item_id in ids:
             item = self._items.get(item_id)
-            if item is None:
+            if item is None or _is_expired(_payload(item)):
                 continue
             try:
                 ts = datetime.fromisoformat(item.created_at.replace("Z", "+00:00")).timestamp()
@@ -288,12 +413,17 @@ class InMemoryMemoryStore:
         return out
 
 
+def _payload(item: MemoryItem) -> dict[str, Any]:
+    p: dict[str, Any] = {"expires_at": item.expires_at, "created_at": item.created_at}
+    return p
+
+
 def _cosine(a: list[float], b: list[float]) -> float:
     if len(a) != len(b):
         return 0.0
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
+    nb = math.sqrt(sum(x * x for x in b))
     if na == 0.0 or nb == 0.0:
         return 0.0
     return dot / (na * nb)

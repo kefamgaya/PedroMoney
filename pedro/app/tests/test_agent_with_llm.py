@@ -357,7 +357,10 @@ def test_orchestrator_runs_memory_extractor_per_turn() -> None:
         resp = await orch.handle("I love pour-over coffee, bro")
         assert resp.intent == Intent.BESTIE_CHAT
         items = await store.recent(limit=10)
-        assert len(items) == 1
-        assert items[0].content == "loves pour-over"
+        facts = [i for i in items if i.kind == "preference"]
+        turns = [i for i in items if i.kind == "turn"]
+        assert len(facts) == 1
+        assert facts[0].content == "loves pour-over"
+        assert len(turns) >= 1
 
     asyncio.run(run())

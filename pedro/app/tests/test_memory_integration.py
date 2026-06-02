@@ -38,9 +38,14 @@ def _embedder() -> EmbeddingClient:
 def test_memory_retrieve_uses_store_search_when_present() -> None:
     async def run() -> None:
         store = InMemoryMemoryStore(embedding=_embedder())
-        await store.upsert(kind="preference", content="loves pour-over", importance=5)
-        await store.upsert(kind="fact", content="noise", importance=1)
-        mem = Memory(store=store, min_importance=2)
+        await store.upsert(
+            kind="preference",
+            content="loves pour-over",
+            importance=5,
+            chat_id="owner",
+        )
+        await store.upsert(kind="fact", content="noise", importance=1, chat_id="owner")
+        mem = Memory(store=store, min_importance=2, chat_id="owner")
         out = await mem.retrieve("coffee preferences", limit=5)
         assert len(out) == 1
         assert out[0]["content"] == "loves pour-over"
@@ -53,9 +58,19 @@ def test_memory_retrieve_uses_store_search_when_present() -> None:
 def test_memory_retrieve_falls_back_to_recent_when_search_empty() -> None:
     async def run() -> None:
         store = InMemoryMemoryStore(embedding=_embedder())
-        await store.upsert(kind="preference", content="low importance", importance=1)
-        await store.upsert(kind="preference", content="higher importance", importance=2)
-        mem = Memory(store=store, min_importance=5)
+        await store.upsert(
+            kind="preference",
+            content="low importance",
+            importance=1,
+            chat_id="owner",
+        )
+        await store.upsert(
+            kind="preference",
+            content="higher importance",
+            importance=2,
+            chat_id="owner",
+        )
+        mem = Memory(store=store, min_importance=5, chat_id="owner")
         out = await mem.retrieve("anything", limit=5)
         assert {o["content"] for o in out} == {"low importance", "higher importance"}
         assert all(o["score"] is None for o in out)

@@ -46,7 +46,15 @@ def test_ensure_collection_creates_with_cosine_when_missing() -> None:
     assert client.created[0]["name"] == "memories"
     assert client.created[0]["size"] == 1536
     field_names = {ix["field"] for ix in client.indexes}
-    assert field_names == {"kind", "content_hash", "created_at"}
+    assert field_names == {
+        "kind",
+        "content_hash",
+        "created_at",
+        "role",
+        "chat_id",
+        "intent",
+        "expires_at",
+    }
 
 
 def test_ensure_collection_is_idempotent() -> None:

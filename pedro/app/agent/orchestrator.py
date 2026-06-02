@@ -234,9 +234,28 @@ class Orchestrator:
         except Exception as exc:
             log.warning("event_log_failed", error=str(exc))
 
+        if self._memory is not None:
+            try:
+                await self._memory.add_turn(
+                    normalized,
+                    role="user",
+                    intent=intent.value,
+                    source_event_id=update_id,
+                )
+                await self._memory.add_turn(
+                    base,
+                    role="assistant",
+                    intent=intent.value,
+                    source_event_id=update_id,
+                )
+            except Exception as exc:
+                log.warning("memory_turn_store_failed", error=str(exc))
+
         if self._extractor is not None:
             try:
-                await self._extractor.extract_and_store(normalized)
+                await self._extractor.extract_and_store(
+                    normalized, intent=intent.value, source_event_id=update_id
+                )
             except Exception as exc:
                 log.warning("memory_extract_failed", error=str(exc))
 
@@ -270,6 +289,17 @@ class Orchestrator:
                 owner_name=owner_name,
             )
             user_content = f'User said: "{text}"\nIntent: {intent.value}'
+            recent_turns: list[dict] = []
+            try:
+                recent_turns = await self._memory.recent_turns(limit=10)
+            except Exception as exc:
+                log.warning("memory_recent_turns_failed", error=str(exc))
+            if recent_turns:
+                rendered = []
+                for t in recent_turns[-10:]:
+                    role = (t.get("role") or "user").upper()
+                    rendered.append(f"{role}: {t.get('content','')}")
+                user_content += "\n\nRecent conversation (oldest first):\n" + "\n".join(rendered)
             if tool_result is not None:
                 import json
 
@@ -294,7 +324,7 @@ class Orchestrator:
                 )
                 user_content += "\n\nActive goals:\n" + bullets
             try:
-                mems = await self._memory.retrieve(text, limit=5)
+                mems = await self._memory.recall(text, top_k=5)
             except Exception as exc:
                 log.warning("memory_retrieve_failed", error=str(exc))
                 mems = []
