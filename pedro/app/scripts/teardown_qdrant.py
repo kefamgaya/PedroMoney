@@ -30,6 +30,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.exceptions import UnexpectedResponse
 from qdrant_client.models import PointIdsList
 
+from pedro.app.agent.qdrant_client import build_qdrant_client
 from pedro.app.config import get_settings
 from pedro.app.logging_config import configure_logging, get_logger
 
@@ -39,12 +40,7 @@ PAGE_SIZE = 100
 
 
 def _build_client() -> QdrantClient:
-    settings = get_settings()
-    if not settings.qdrant_url:
-        raise RuntimeError(
-            "QDRANT_URL is not set. Add it to your .env (e.g. QDRANT_URL=http://localhost:6333)."
-        )
-    return QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key or None)
+    return build_qdrant_client()
 
 
 def _collection_exists(client: QdrantClient, name: str) -> bool:

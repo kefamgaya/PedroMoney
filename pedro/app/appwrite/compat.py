@@ -1,18 +1,22 @@
 """Appwrite SDK compatibility shim for legacy (1.7.x) servers.
 
 The 1.9.5 Python SDK wraps every response in strict Pydantic models
-that require fields like `bytesMax` / `bytesUsed` on `Collection`. A
-1.7.x server doesn't return those fields, so every call raises
-`AppwriteException: Unable to parse response into Collection...`.
+that require fields like `bytesMax` / `bytesUsed` on `Collection` and
+`$sequence` on `Document`. A 1.7.x server doesn't return those fields,
+so every call raises `AppwriteException: Unable to parse response into
+Collection...` or `pydantic.ValidationError: $sequence Field required`.
 
 Pedro's code already normalizes raw dicts via `_to_dict` and
 `_extract_docs`, so we never need the typed models — only the raw
-payload. This module monkey-patches `Databases._parse_response` to
-return the raw dict when a model is requested, leaving non-dict
-inputs untouched.
+payload. This module monkey-patches:
 
-Importing this module applies the patch as a side effect, so any
-caller that does `import pedro.app.appwrite.compat` (directly or
+  1. ``Databases._parse_response`` — return the raw dict when a model
+     is requested, leaving non-dict inputs untouched.
+  2. ``Document.with_data`` — fill in sensible defaults for server-side
+     fields the 1.7.x server omits (currently ``$sequence``).
+
+Importing this module applies both patches as a side effect, so any
+caller that does ``import pedro.app.appwrite.compat`` (directly or
 indirectly) gets the lenient behavior.
 """
 
@@ -21,6 +25,14 @@ from __future__ import annotations
 from typing import Any
 
 from appwrite.services.databases import Databases
+
+
+# Fields the Appwrite 1.7.x server omits from document responses. The
+# SDK 20.0.0 Document model requires them, so we fill in placeholders
+# before validation. Values are cosmetic — Pedro never reads them.
+_LEGACY_DOCUMENT_DEFAULTS: dict[str, Any] = {
+    "$sequence": "0",
+}
 
 
 def patch_databases_parse_response() -> None:
@@ -39,7 +51,32 @@ def patch_databases_parse_response() -> None:
     Databases._pedro_parse_patched = True  # type: ignore[attr-defined]
 
 
+def patch_document_with_data() -> None:
+    """Fill in placeholder defaults for server-side fields the 1.7.x
+    Appwrite server omits, so ``Document.model_validate`` succeeds."""
+    from appwrite.models.document import Document
+
+    if getattr(Document, "_pedro_doc_patched", False):
+        return
+    original = Document.__dict__.get("with_data")
+    if original is None:
+        return
+    original_func = getattr(original, "__func__", original)
+
+    def with_data(cls, data: Any, model_type: Any = dict) -> Any:  # type: ignore[no-untyped-def]
+        if isinstance(data, dict):
+            patched = dict(data)
+            for key, default in _LEGACY_DOCUMENT_DEFAULTS.items():
+                patched.setdefault(key, default)
+            return original_func(cls, patched, model_type)
+        return original_func(cls, data, model_type)
+
+    Document.with_data = classmethod(with_data)  # type: ignore[assignment]
+    Document._pedro_doc_patched = True  # type: ignore[attr-defined]
+
+
 patch_databases_parse_response()
+patch_document_with_data()
 
 
-__all__ = ["patch_databases_parse_response"]
+__all__ = ["patch_databases_parse_response", "patch_document_with_data"]

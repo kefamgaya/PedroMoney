@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from qdrant_client import QdrantClient
 
 from pedro.app.agent.memory_bootstrap import _ensure_payload_indexes
+from pedro.app.agent.qdrant_client import build_qdrant_client
 from pedro.app.config import get_settings
 from pedro.app.logging_config import configure_logging, get_logger
 
@@ -31,43 +32,7 @@ log = get_logger("pedro.scripts.setup_qdrant")
 
 
 def _build_client() -> QdrantClient:
-    settings = get_settings()
-    if not settings.qdrant_url:
-        raise RuntimeError(
-            "QDRANT_URL is not set. Add it to your .env (e.g. QDRANT_URL=http://localhost:6333)."
-        )
-    return QdrantClient(
-        url=_normalize_url(settings.qdrant_url),
-        api_key=settings.qdrant_api_key or None,
-    )
-
-
-def _normalize_url(url: str) -> str:
-    """Append a default port (443 for https, 6333 for http) if none is set.
-
-    The `qdrant_client` SDK defaults to port 6333 regardless of scheme,
-    which breaks against Qdrant servers exposed on the standard HTTPS
-    port 443.
-    """
-    from urllib.parse import urlparse, urlunparse
-
-    parsed = urlparse(url)
-    if parsed.port is not None:
-        return url
-    if parsed.scheme == "https":
-        default_port = 443
-    elif parsed.scheme == "http":
-        default_port = 6333
-    else:
-        return url
-    netloc = parsed.hostname or ""
-    if parsed.username:
-        userinfo = parsed.username
-        if parsed.password:
-            userinfo += f":{parsed.password}"
-        netloc = f"{userinfo}@{netloc}"
-    netloc = f"{netloc}:{default_port}"
-    return urlunparse(parsed._replace(netloc=netloc))
+    return build_qdrant_client()
 
 
 def _existing_collection_names(client: QdrantClient) -> set[str]:

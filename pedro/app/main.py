@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from pedro.app.agent.container import build_llm, get_orchestrator
 from pedro.app.agent.memory_bootstrap import ensure_collection
 from pedro.app.agent.memory_store import QdrantMemoryStore
+from pedro.app.agent.qdrant_client import build_qdrant_client, normalize_qdrant_url
 from pedro.app.config import get_settings
 from pedro.app.logging_config import configure_logging, get_logger
 from pedro.app.telegram.handlers import router as handlers_router
@@ -33,12 +34,25 @@ async def lifespan(app: FastAPI):
 
     if settings.qdrant_url:
         try:
-            from qdrant_client import QdrantClient
-
-            qc = QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key or None)
-            ensure_collection(qc, collection_name=settings.qdrant_collection, dim=settings.embedding_dim)
+            qc = build_qdrant_client(settings)
+            created = ensure_collection(
+                qc,
+                collection_name=settings.qdrant_collection,
+                dim=settings.embedding_dim,
+            )
+            log.info(
+                "qdrant.bootstrap_ok",
+                url=normalize_qdrant_url(settings.qdrant_url),
+                collection=settings.qdrant_collection,
+                created=created,
+            )
         except Exception as exc:
-            log.warning("qdrant.bootstrap_failed", error=str(exc))
+            log.warning(
+                "qdrant.bootstrap_failed",
+                url=settings.qdrant_url,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
 
     from pedro.app.agent.container import build_scheduler_engine
 

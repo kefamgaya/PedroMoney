@@ -88,7 +88,13 @@ class ProactivePlanRunner:
             try:
                 await enqueue(self._scheduled, kind=kind, payload=payload, run_at=run_at)
             except Exception as exc:
-                log.warning("plan_runner.enqueue_failed", kind=kind, error=str(exc))
+                log.warning(
+                    "plan_runner.enqueue_failed",
+                    kind=kind,
+                    run_at=run_at.isoformat(),
+                    error_type=type(exc).__name__,
+                    error=str(exc),
+                )
                 continue
             if key is not None:
                 existing_keys.add(key)
