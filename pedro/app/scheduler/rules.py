@@ -1,0 +1,131 @@
+"""Proactive messaging rules.
+
+Pure helpers for deciding whether the bot should send a scheduled
+proactive message right now. No I/O, no LLM, no Telegram — just decisions
+over the owner's settings + the local clock.
+
+Two flavors of proactive:
+
+* **Event-driven** (`threshold_warning`, `goal_celebration`, `weekly_review`)
+  fire when the underlying event happens. They respect `proactiveMessages`
+  and `quiet_hours` but ignore the frequency cap.
+
+* **Random pings** (`random_checkin`) are scheduled at a random time within
+  the next interval derived from `checkinFrequency`, then the LLM picks
+  the content. They respect `proactiveMessages` and `quiet_hours` and
+  obey the last-sent cooldown.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, time
+from typing import Any
+
+VALID_TONES = {"gentle", "bestie", "roast"}
+VALID_FREQUENCIES = {"low", "medium", "high"}
+
+FREQUENCY_MIN_HOURS = {"low": 24, "medium": 12, "high": 6}
+FREQUENCY_MAX_HOURS = {"low": 48, "medium": 24, "high": 12}
+
+EVENT_DRIVEN_KINDS = {"threshold_warning", "goal_celebration", "weekly_review"}
+RANDOM_KINDS = {"random_checkin"}
+ALL_KINDS = EVENT_DRIVEN_KINDS | RANDOM_KINDS
+
+
+@dataclass(frozen=True)
+class QuietHours:
+    start: time
+    end: time
+
+    @classmethod
+    def from_settings(cls, settings: dict[str, Any]) -> "QuietHours":
+        return cls(
+            start=_parse_hhmm(settings.get("quietHoursStart", "22:00")),
+            end=_parse_hhmm(settings.get("quietHoursEnd", "08:00")),
+        )
+
+    def contains(self, moment: time) -> bool:
+        if self.start == self.end:
+            return False
+        if self.start < self.end:
+            return self.start <= moment < self.end
+        return moment >= self.start or moment < self.end
+
+
+@dataclass(frozen=True)
+class OwnerSettings:
+    proactive_messages: bool
+    tone: str
+    checkin_frequency: str
+    quiet_hours: QuietHours
+
+
+def parse_settings(settings: dict[str, Any]) -> OwnerSettings:
+    return OwnerSettings(
+        proactive_messages=bool(settings.get("proactiveMessages", True)),
+        tone=str(settings.get("tone", "bestie"))
+        if settings.get("tone") in VALID_TONES
+        else "bestie",
+        checkin_frequency=_coalesce(settings.get("checkinFrequency"), "medium", VALID_FREQUENCIES),
+        quiet_hours=QuietHours.from_settings(settings),
+    )
+
+
+def can_send_kind(
+    settings: OwnerSettings,
+    *,
+    kind: str,
+    now_local: datetime,
+    last_random_at: datetime | None = None,
+) -> bool:
+    """Per-kind gates.
+
+    `now_local` is the owner's local time (used to check quiet hours).
+    `last_random_at` is the last time ANY random_checkin was sent;
+    event-driven kinds ignore it.
+    """
+    if kind not in ALL_KINDS:
+        return False
+    if not settings.proactive_messages:
+        return False
+    if settings.quiet_hours.contains(now_local.time()):
+        return False
+    if kind in EVENT_DRIVEN_KINDS:
+        return True
+    if kind in RANDOM_KINDS:
+        if last_random_at is None:
+            return True
+        min_hours = FREQUENCY_MIN_HOURS.get(settings.checkin_frequency, 12)
+        elapsed_hours = (now_local - last_random_at).total_seconds() / 3600.0
+        return elapsed_hours >= min_hours
+    return False
+
+
+def random_window_hours(checkin_frequency: str) -> tuple[int, int]:
+    """Return (min, max) hours for the next random check-in."""
+    return (
+        FREQUENCY_MIN_HOURS.get(checkin_frequency, 12),
+        FREQUENCY_MAX_HOURS.get(checkin_frequency, 24),
+    )
+
+
+def _coalesce(value, default, valid):
+    if value in valid:
+        return value
+    return default
+
+
+def _parse_hhmm(value: Any) -> time:
+    if isinstance(value, time):
+        return value
+    if isinstance(value, str):
+        parts = value.split(":")
+        if len(parts) >= 2:
+            try:
+                h, m = int(parts[0]), int(parts[1])
+                if 0 <= h < 24 and 0 <= m < 60:
+                    return time(hour=h, minute=m)
+            except ValueError:
+                pass
+    return time(22, 0)

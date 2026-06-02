@@ -1,0 +1,354 @@
+import asyncio
+import json
+import os
+from datetime import date
+
+os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-token")
+os.environ.setdefault("TELEGRAM_WEBHOOK_SECRET", "super-secret")
+os.environ.setdefault("PEDRO_OWNER_CHAT_ID", "123456")
+os.environ.setdefault("APPWRITE_PROJECT_ID", "test-project")
+os.environ.setdefault("APPWRITE_API_KEY", "test-key")
+
+from pedro.app.agent.context import (
+    ContextLoader,
+    EventLogger,
+    Memory,
+)
+from pedro.app.agent.intent_classifier import IntentClassifier
+from pedro.app.agent.intents import Intent
+from pedro.app.agent.llm import StubLLM
+from pedro.app.agent.orchestrator import Orchestrator
+from pedro.app.agent.tools import build_default_registry
+from pedro.app.agent.prompts import (
+    build_personality_system_prompt,
+    INTENT_CLASSIFIER_PROMPT,
+)
+from pedro.app.appwrite.ids import COLLECTION_CATEGORIES
+from pedro.app.appwrite.repositories import (
+    BudgetsRepository,
+    CategoriesRepository,
+    ConversationEventsRepository,
+    GoalsRepository,
+    MemoriesRepository,
+    OwnerProfileRepository,
+    SettingsRepository,
+    TransactionsRepository,
+)
+from pedro.app.finance.budgets import BudgetsService
+from pedro.app.finance.categories import CategoriesService
+from pedro.app.finance.goals import GoalsService
+from pedro.app.finance.reports import weekly_summary
+from pedro.app.finance.schemas import BudgetCreate
+from pedro.app.finance.transactions import TransactionsService
+from pedro.app.tests.stubs import StubDatabases
+
+
+def _seed(db: StubDatabases) -> None:
+    asyncio.run(_seed_async(db))
+
+
+async def _seed_async(db: StubDatabases) -> None:
+    for slug, label, kind in [
+        ("food", "Food", "expense"),
+        ("transport", "Transport", "expense"),
+        ("salary", "Salary", "income"),
+        ("other_expense", "Other", "expense"),
+    ]:
+        await db.create_document(
+            "pedro_prod",
+            COLLECTION_CATEGORIES,
+            None,
+            {"slug": slug, "label": label, "kind": kind, "isSystem": True},
+        )
+
+
+class _ReportProxy:
+    def __init__(self, tx_repo, budget_service, goal_service) -> None:
+        self._tx = tx_repo
+        self._b = budget_service
+        self._g = goal_service
+
+    async def weekly_summary(self) -> dict:
+        return await weekly_summary(self._tx, self._b, self._g)
+
+
+def _build_orchestrator(db: StubDatabases, llm: StubLLM | None = None) -> Orchestrator:
+    _seed(db)
+    cats = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    settings_repo = SettingsRepository(db, "pedro_prod")
+    owner_repo = OwnerProfileRepository(db, "pedro_prod")
+    memories_repo = MemoriesRepository(db, "pedro_prod")
+    events_repo = ConversationEventsRepository(db, "pedro_prod")
+
+    tx_service = TransactionsService(tx_repo, cats, "pedro_prod")
+    budget_service = BudgetsService(budget_repo, tx_repo, cats, "pedro_prod")
+    goal_service = GoalsService(goal_repo, "pedro_prod")
+    report_service = _ReportProxy(tx_repo, budget_service, goal_service)
+
+    registry = build_default_registry(
+        transactions_service=tx_service,
+        budgets_service=budget_service,
+        goals_service=goal_service,
+        settings_service=settings_repo,
+        report_service=report_service,
+    )
+
+    context_loader = ContextLoader(
+        owner_repo=owner_repo,
+        settings_repo=settings_repo,
+        budgets_service=budget_service,
+        goals_service=goal_service,
+        memories_repo=memories_repo,
+    )
+    memory = Memory(memories_repo)
+    event_logger = EventLogger(events_repo)
+
+    return Orchestrator(
+        context_loader=context_loader,
+        classifier=IntentClassifier(),
+        tools=registry,
+        memory=memory,
+        event_logger=event_logger,
+        llm=llm,
+    )
+
+
+def test_personality_prompt_contains_mode() -> None:
+    gentle = build_personality_system_prompt(tone="gentle", roast_level=1, roast_enabled=True)
+    assert "gentle" in gentle
+    assert "Roast level is 1/5" in gentle
+
+    roast = build_personality_system_prompt(tone="roast", roast_level=5, roast_enabled=True)
+    assert "roast" in roast.lower()
+    assert "Roast level is 5/5" in roast
+
+    disabled = build_personality_system_prompt(tone="bestie", roast_level=5, roast_enabled=False)
+    assert "Roasts are disabled" in disabled
+
+
+def test_intent_prompt_lists_allowed_intents() -> None:
+    allowed = [i.value for i in Intent]
+    prompt = INTENT_CLASSIFIER_PROMPT.format(allowed=", ".join(allowed))
+    for intent_value in allowed:
+        assert intent_value in prompt
+
+
+def test_orchestrator_uses_llm_when_configured() -> None:
+    db = StubDatabases()
+    llm = StubLLM(scripted=["Yo, logged 45k on food. Discipline arc tomorrow, bestie."])
+    orch = _build_orchestrator(db, llm=llm)
+    response = asyncio.run(orch.handle("I spent 45k on pizza"))
+    assert response.source == "llm"
+    assert "logged 45k" in response.text
+    assert len(llm.calls) == 1
+    messages = llm.calls[0]["messages"]
+    assert messages[0]["role"] == "system"
+    assert "bestie" in messages[0]["content"]
+    assert "User said:" in messages[1]["content"]
+    assert "Finance data" in messages[1]["content"]
+    assert "amount" in messages[1]["content"]
+    assert "45000" in messages[1]["content"]
+
+
+def test_orchestrator_passes_tone_to_llm() -> None:
+    db = StubDatabases()
+    llm = StubLLM(scripted=["ok"])
+    orch = _build_orchestrator(db, llm=llm)
+    asyncio.run(orch.handle("spent 25k on lunch"))
+    system = llm.calls[0]["messages"][0]["content"]
+    assert "bestie" in system
+    assert "Roast level is 3/5" in system
+
+
+def test_orchestrator_reflects_settings_tone_in_system_prompt() -> None:
+    db = StubDatabases()
+    _seed(db)
+    settings_repo = SettingsRepository(db, "pedro_prod")
+    asyncio.run(
+        settings_repo.upsert_default(
+            {"tone": "roast", "roastLevel": 5, "roastEnabled": True}
+        )
+    )
+    llm = StubLLM(scripted=["spicy reply"])
+    orch = _build_orchestrator(db, llm=llm)
+    asyncio.run(orch.handle("spent 10k on snacks"))
+    system = llm.calls[0]["messages"][0]["content"]
+    assert "Tone: roast" in system
+    assert "Roast level is 5/5" in system
+
+
+def test_orchestrator_falls_back_to_template_when_llm_returns_empty() -> None:
+    db = StubDatabases()
+    llm = StubLLM(scripted=[""])
+    orch = _build_orchestrator(db, llm=llm)
+    response = asyncio.run(orch.handle("I spent 45k on pizza"))
+    assert response.source == "template"
+    assert "Logged:" in response.text
+
+
+def test_orchestrator_falls_back_when_llm_raises() -> None:
+    class BrokenLLM(StubLLM):
+        async def chat(self, messages, **kwargs):
+            raise RuntimeError("network down")
+
+    db = StubDatabases()
+    orch = _build_orchestrator(db, llm=BrokenLLM())
+    response = asyncio.run(orch.handle("I spent 45k on pizza"))
+    assert response.source == "template"
+
+
+def test_orchestrator_uses_template_when_no_llm() -> None:
+    db = StubDatabases()
+    orch = _build_orchestrator(db, llm=None)
+    response = asyncio.run(orch.handle("I spent 45k on pizza"))
+    assert response.source == "template"
+    assert "Logged:" in response.text
+
+
+def test_llm_receives_budget_context() -> None:
+    db = StubDatabases()
+    _seed(db)
+    cats = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    settings_repo = SettingsRepository(db, "pedro_prod")
+    owner_repo = OwnerProfileRepository(db, "pedro_prod")
+    memories_repo = MemoriesRepository(db, "pedro_prod")
+    events_repo = ConversationEventsRepository(db, "pedro_prod")
+
+    tx_service = TransactionsService(tx_repo, cats, "pedro_prod")
+    budget_service = BudgetsService(budget_repo, tx_repo, cats, "pedro_prod")
+    goal_service = GoalsService(goal_repo, "pedro_prod")
+    report_service = _ReportProxy(tx_repo, budget_service, goal_service)
+
+    asyncio.run(
+        budget_service.create(
+            BudgetCreate(
+                name="June Food",
+                category="food",
+                amount=100000,
+                period_start=date(2026, 6, 1),
+                period_end=date(2026, 6, 30),
+            )
+        )
+    )
+
+    registry = build_default_registry(
+        transactions_service=tx_service,
+        budgets_service=budget_service,
+        goals_service=goal_service,
+        settings_service=settings_repo,
+        report_service=report_service,
+    )
+    context_loader = ContextLoader(
+        owner_repo=owner_repo,
+        settings_repo=settings_repo,
+        budgets_service=budget_service,
+        goals_service=goal_service,
+        memories_repo=memories_repo,
+    )
+
+    llm = StubLLM(scripted=["you have a budget"])
+    orch = Orchestrator(
+        context_loader=context_loader,
+        classifier=IntentClassifier(),
+        tools=registry,
+        memory=Memory(memories_repo),
+        event_logger=EventLogger(events_repo),
+        llm=llm,
+    )
+
+    asyncio.run(orch.handle("how is my food budget?"))
+    user_msg = llm.calls[0]["messages"][1]["content"]
+    assert "Active budgets" in user_msg
+    assert "June Food" in user_msg
+
+
+def test_llm_strictly_uses_provided_numbers() -> None:
+    """The system prompt forbids inventing numbers."""
+    sys_prompt = build_personality_system_prompt(
+        tone="bestie", roast_level=3, roast_enabled=True
+    )
+    assert "Never invent or recompute numbers" in sys_prompt
+    assert "If the data says a budget is at 40%, say 40%" in sys_prompt
+
+
+def test_orchestrator_runs_memory_extractor_per_turn() -> None:
+    db = StubDatabases()
+    _seed(db)
+    cats = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    settings_repo = SettingsRepository(db, "pedro_prod")
+    owner_repo = OwnerProfileRepository(db, "pedro_prod")
+    memories_repo = MemoriesRepository(db, "pedro_prod")
+    events_repo = ConversationEventsRepository(db, "pedro_prod")
+
+    tx_service = TransactionsService(tx_repo, cats, "pedro_prod")
+    budget_service = BudgetsService(budget_repo, tx_repo, cats, "pedro_prod")
+    goal_service = GoalsService(goal_repo, "pedro_prod")
+    report_service = _ReportProxy(tx_repo, budget_service, goal_service)
+    registry = build_default_registry(
+        transactions_service=tx_service,
+        budgets_service=budget_service,
+        goals_service=goal_service,
+        settings_service=settings_repo,
+        report_service=report_service,
+    )
+    context_loader = ContextLoader(
+        owner_repo=owner_repo,
+        settings_repo=settings_repo,
+        budgets_service=budget_service,
+        goals_service=goal_service,
+        memories_repo=memories_repo,
+    )
+
+    from pedro.app.agent.embedding import EmbeddingClient
+    from pedro.app.agent.memory_extractor import MemoryExtractor
+    from pedro.app.agent.memory_store import InMemoryMemoryStore
+
+    embedder = EmbeddingClient(StubLLM(), model="fake", dim=4)
+    store = InMemoryMemoryStore(embedding=embedder)
+    extractor = MemoryExtractor(StubLLM(), store)
+
+    orch = Orchestrator(
+        context_loader=context_loader,
+        classifier=IntentClassifier(),
+        tools=registry,
+        memory=Memory(store=store),
+        event_logger=EventLogger(events_repo),
+        llm=None,
+        memory_extractor=extractor,
+    )
+
+    async def run() -> None:
+        from pedro.app.agent.llm import StubLLM as _Stub
+        import json as _json
+
+        extractor._llm = _Stub(  # type: ignore[attr-defined]
+            scripted=[
+                _json.dumps(
+                    {
+                        "memories": [
+                            {
+                                "kind": "preference",
+                                "content": "loves pour-over",
+                                "importance": 4,
+                            }
+                        ]
+                    }
+                )
+            ]
+        )
+        resp = await orch.handle("I love pour-over coffee, bestie")
+        assert resp.intent == Intent.BESTIE_CHAT
+        items = await store.recent(limit=10)
+        assert len(items) == 1
+        assert items[0].content == "loves pour-over"
+
+    asyncio.run(run())

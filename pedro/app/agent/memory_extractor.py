@@ -1,0 +1,136 @@
+"""LLM-driven memory extraction with 7-day content-hash dedup.
+
+Each turn, the orchestrator can call `MemoryExtractor.extract_and_store`
+on the user message. The LLM returns structured memories; we skip any
+whose content hash matches a recent (within 7 days) memory to avoid spam.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from pedro.app.agent.embedding import EmbeddingClient
+from pedro.app.agent.llm import LLMClient
+from pedro.app.agent.memory_store import MemoryStore
+from pedro.app.logging_config import get_logger
+
+log = get_logger("pedro.memory_extractor")
+
+DEDUP_WINDOW_SECONDS = 7 * 24 * 60 * 60
+VALID_KINDS = {"preference", "goal", "habit", "fact", "boundary"}
+MAX_MEMORIES_PER_TURN = 3
+
+EXTRACTION_PROMPT = (
+    "You extract durable personal facts, preferences, habits, and goals from a single "
+    "chat message from the user's finance assistant.\n"
+    "Return STRICT JSON only, no prose, no markdown fences.\n"
+    "Schema: {\"memories\": [{\"kind\": <one of: preference|goal|habit|fact|boundary>, "
+    "\"content\": <short concise sentence>, \"importance\": <1-5 integer>}]}\n"
+    "Rules:\n"
+    "- Skip transactional noise (specific amounts, one-off receipts).\n"
+    "- Skip anything that targets identity, income, family, religion, or body.\n"
+    "- Cap at 3 memories total. If nothing durable, return {\"memories\": []}.\n"
+    "- 'content' must be a complete standalone sentence, no quotes inside."
+)
+
+
+class MemoryExtractor:
+    def __init__(
+        self,
+        llm: LLMClient,
+        store: MemoryStore,
+        *,
+        max_memories: int = MAX_MEMORIES_PER_TURN,
+        dedup_window_seconds: int = DEDUP_WINDOW_SECONDS,
+    ) -> None:
+        self._llm = llm
+        self._store = store
+        self._max = max_memories
+        self._window = dedup_window_seconds
+
+    async def extract_and_store(
+        self, text: str, *, source_event_id: str | None = None
+    ) -> list[str]:
+        """Extract memories from `text` and store deduped ones. Returns inserted ids."""
+        payload = await self._ask_llm(text)
+        if not payload:
+            return []
+        stored_ids: list[str] = []
+        for mem in payload[: self._max]:
+            if not self._is_valid(mem):
+                continue
+            content = mem["content"].strip()
+            if not content:
+                continue
+            content_hash = EmbeddingClient.hash_content(content)
+            try:
+                existing = await self._store.find_recent_by_hash(
+                    content_hash, within_seconds=self._window
+                )
+            except Exception as exc:
+                log.warning("memory_dedup_check_failed", error=str(exc))
+                existing = []
+            if existing:
+                continue
+            try:
+                mem_id = await self._store.upsert(
+                    kind=mem["kind"],
+                    content=content,
+                    importance=int(mem["importance"]),
+                    source_event_id=source_event_id,
+                )
+                stored_ids.append(mem_id)
+            except Exception as exc:
+                log.warning("memory_upsert_failed", error=str(exc))
+        return stored_ids
+
+    async def _ask_llm(self, text: str) -> list[dict[str, Any]]:
+        messages = [
+            {"role": "system", "content": EXTRACTION_PROMPT},
+            {"role": "user", "content": f'User message: "{text}"'},
+        ]
+        try:
+            raw = await self._llm.chat(
+                messages,
+                temperature=0.2,
+                max_tokens=400,
+                response_format={"type": "json_object"},
+            )
+        except Exception as exc:
+            log.warning("memory_extract_llm_failed", error=str(exc))
+            return []
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                log.warning("memory_extract_invalid_json", raw=raw[:120])
+                return []
+            try:
+                data = json.loads(raw[start : end + 1])
+            except json.JSONDecodeError:
+                log.warning("memory_extract_invalid_json", raw=raw[:120])
+                return []
+        mems = data.get("memories")
+        if not isinstance(mems, list):
+            return []
+        return [m for m in mems if isinstance(m, dict)]
+
+    @staticmethod
+    def _is_valid(mem: dict[str, Any]) -> bool:
+        if mem.get("kind") not in VALID_KINDS:
+            return False
+        content = mem.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return False
+        try:
+            imp = int(mem.get("importance", 0))
+        except (TypeError, ValueError):
+            return False
+        if imp < 1 or imp > 5:
+            return False
+        return True
