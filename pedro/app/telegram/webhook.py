@@ -7,6 +7,10 @@ from pedro.app.config import get_settings
 from pedro.app.logging_config import get_logger
 from pedro.app.telegram.idempotency import seen_update
 from pedro.app.telegram.security import is_owner_chat, is_valid_webhook_secret
+from pedro.app.telegram.update_context import (
+    reset_current_update_id,
+    set_current_update_id,
+)
 
 router = APIRouter()
 log = get_logger(__name__)
@@ -46,7 +50,18 @@ async def telegram_webhook(
 
     bot: Bot = request.app.state.bot
     dispatcher: Dispatcher = request.app.state.dispatcher
-    await dispatcher.feed_update(bot, update)
+    log.info(
+        "webhook_received",
+        update_id=update_id,
+        chat_id=chat_id,
+        message_type=_classify_update(update),
+        text_preview=_text_preview(update),
+    )
+    token = set_current_update_id(update_id)
+    try:
+        await dispatcher.feed_update(bot, update)
+    finally:
+        reset_current_update_id(token)
     return {"ok": True}
 
 
@@ -58,3 +73,29 @@ def _extract_chat_id(update: Update) -> int | None:
     if update.callback_query and update.callback_query.message:
         return update.callback_query.message.chat.id
     return None
+
+
+def _classify_update(update: Update) -> str:
+    if update.message is not None:
+        return "message"
+    if update.edited_message is not None:
+        return "edited_message"
+    if update.callback_query is not None:
+        return "callback_query"
+    if update.inline_query is not None:
+        return "inline_query"
+    return "other"
+
+
+def _text_preview(update: Update, *, limit: int = 80) -> str | None:
+    """First ``limit`` chars of the inbound text/command, or None."""
+    text: str | None = None
+    if update.message is not None and update.message.text is not None:
+        text = update.message.text
+    elif update.edited_message is not None and update.edited_message.text is not None:
+        text = update.edited_message.text
+    elif update.callback_query is not None and update.callback_query.data is not None:
+        text = update.callback_query.data
+    if text is None:
+        return None
+    return text if len(text) <= limit else text[:limit] + "..."

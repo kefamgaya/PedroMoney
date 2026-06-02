@@ -55,7 +55,7 @@ class Orchestrator:
         self._llm = llm
         self._extractor = memory_extractor
 
-    async def handle(self, text: str) -> AgentResponse:
+    async def handle(self, text: str, *, update_id: str | None = None) -> AgentResponse:
         normalized = text.strip()
         if not normalized:
             return AgentResponse(text="", intent=Intent.UNKNOWN)
@@ -199,6 +199,7 @@ class Orchestrator:
                 user_message=normalized,
                 assistant_message=base,
                 tool_calls=tool_calls,
+                update_id=update_id,
             )
         except Exception as exc:
             log.warning("event_log_failed", error=str(exc))

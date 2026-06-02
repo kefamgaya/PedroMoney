@@ -66,3 +66,17 @@ def test_seen_update_fails_open_on_exception() -> None:
         assert ok is False
 
     asyncio.run(run())
+
+
+def test_seen_update_handles_sync_sdk_shape() -> None:
+    async def run() -> None:
+        class _SyncDB:
+            def list_documents(self, **_kwargs):
+                return {"documents": [{"updateId": "u-42"}], "total": 1}
+
+        ok = await seen_update(  # type: ignore[arg-type]
+            _SyncDB(), database_id="pedro_prod", update_id="u-42"
+        )
+        assert ok is True
+
+    asyncio.run(run())

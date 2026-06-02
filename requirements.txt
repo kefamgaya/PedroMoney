@@ -1,7 +1,7 @@
 fastapi>=0.110
 uvicorn[standard]>=0.27
 aiogram>=3.4
-appwrite>=6.0
+appwrite==20.0.0
 pydantic>=2.6
 pydantic-settings>=2.2
 structlog>=24.1

@@ -16,6 +16,7 @@ from pedro.app.agent.llm import LLMClient
 from pedro.app.agent.memory_extractor import MemoryExtractor
 from pedro.app.agent.memory_store import InMemoryMemoryStore, MemoryStore, QdrantMemoryStore
 from pedro.app.agent.orchestrator import Orchestrator
+from pedro.app.agent.qdrant_client import build_qdrant_client, normalize_qdrant_url
 from pedro.app.agent.tools import build_default_registry
 from pedro.app.appwrite.client import get_databases
 from pedro.app.appwrite.repositories import (
@@ -86,9 +87,7 @@ def build_memory_store(llm: LLMClient | None) -> MemoryStore:
         _memory_store = InMemoryMemoryStore(embedding=None)
         return _memory_store
     try:
-        from qdrant_client import QdrantClient
-
-        client = QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key or None)
+        client = build_qdrant_client(settings)
         embedder = EmbeddingClient(
             llm or _StubBackend(),
             model=settings.embedding_model,
@@ -97,7 +96,7 @@ def build_memory_store(llm: LLMClient | None) -> MemoryStore:
         _memory_store = QdrantMemoryStore(
             client, collection_name=settings.qdrant_collection, embedding=embedder
         )
-        log.info("memory_store.qdrant_ready", url=settings.qdrant_url)
+        log.info("memory_store.qdrant_ready", url=normalize_qdrant_url(settings.qdrant_url))
         return _memory_store
     except Exception as exc:
         log.warning("memory_store.qdrant_init_failed", error=str(exc))

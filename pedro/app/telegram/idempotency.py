@@ -7,12 +7,21 @@ against that collection dedupes retries without needing Redis.
 
 from __future__ import annotations
 
+import inspect
+
 from appwrite.services.databases import Databases
 
 from pedro.app.appwrite.ids import COLLECTION_CONVERSATION_EVENTS
 from pedro.app.logging_config import get_logger
 
 log = get_logger("pedro.telegram.idempotency")
+
+
+async def _call(method, *args, **kwargs):
+    result = method(*args, **kwargs)
+    if inspect.isawaitable(result):
+        result = await result
+    return result
 
 
 async def seen_update(
@@ -29,7 +38,8 @@ async def seen_update(
     if not update_id:
         return False
     try:
-        result = await databases.list_documents(
+        result = await _call(
+            databases.list_documents,
             database_id=database_id,
             collection_id=COLLECTION_CONVERSATION_EVENTS,
             queries=[f'equal("updateId", "{update_id}")', "limit(1)"],

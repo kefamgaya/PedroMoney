@@ -58,6 +58,8 @@ def _seed(db: StubDatabases) -> None:
         "tone": "bestie",
         "proactiveMessages": True,
         "checkinFrequency": "medium",
+        "quietHoursStart": "00:00",
+        "quietHoursEnd": "00:00",
     }
     db.docs[("owner_profile", "owner_1")] = {
         "$id": "owner_1",

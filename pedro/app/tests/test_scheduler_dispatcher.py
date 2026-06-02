@@ -35,6 +35,10 @@ def _repo() -> ScheduledMessagesRepository:
     return ScheduledMessagesRepository(StubDatabases(), "pedro_prod")
 
 
+def _open_settings() -> dict[str, str]:
+    return {"quietHoursStart": "00:00", "quietHoursEnd": "00:00"}
+
+
 def test_render_template_text_threshold() -> None:
     text = render_template_text(
         "threshold_warning",
@@ -124,6 +128,7 @@ def test_dispatch_checkin_calls_llm_and_sends() -> None:
             repo=repo,
             chat_id=42,
             llm=llm,  # type: ignore[arg-type]
+            settings_provider=_open_settings,
         )
         doc = await enqueue(
             repo,
@@ -159,7 +164,9 @@ def test_dispatch_checkin_fails_when_no_llm() -> None:
     async def run() -> None:
         repo = _repo()
         bot = _StubBot()
-        d = MessageDispatcher(bot=bot, repo=repo, chat_id=42, llm=None)
+        d = MessageDispatcher(
+            bot=bot, repo=repo, chat_id=42, llm=None, settings_provider=_open_settings
+        )
         doc = await enqueue(
             repo,
             kind="random_checkin",
@@ -184,7 +191,13 @@ def test_dispatch_checkin_fails_when_llm_returns_empty() -> None:
         repo = _repo()
         bot = _StubBot()
         llm = StubLLM(scripted=[""])
-        d = MessageDispatcher(bot=bot, repo=repo, chat_id=42, llm=llm)  # type: ignore[arg-type]
+        d = MessageDispatcher(
+            bot=bot,
+            repo=repo,
+            chat_id=42,
+            llm=llm,  # type: ignore[arg-type]
+            settings_provider=_open_settings,
+        )
         doc = await enqueue(
             repo,
             kind="random_checkin",
@@ -207,7 +220,11 @@ def test_dispatch_checkin_requeues_on_llm_exception() -> None:
                 raise RuntimeError("llm down")
 
         d = MessageDispatcher(
-            bot=bot, repo=repo, chat_id=42, llm=_Boom()  # type: ignore[arg-type]
+            bot=bot,
+            repo=repo,
+            chat_id=42,
+            llm=_Boom(),  # type: ignore[arg-type]
+            settings_provider=_open_settings,
         )
         doc = await enqueue(
             repo,

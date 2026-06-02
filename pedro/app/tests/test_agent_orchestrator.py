@@ -247,6 +247,15 @@ def test_event_logged() -> None:
     assert events[0]["intent"] == "add_transaction"
 
 
+def test_event_logged_with_update_id() -> None:
+    db = StubDatabases()
+    orch = _orchestrator(db)
+    asyncio.run(orch.handle("I spent 10k on lunch", update_id="u-99"))
+    events = [d for (c, _), d in db.docs.items() if c == COLLECTION_CONVERSATION_EVENTS]
+    assert len(events) == 1
+    assert events[0]["updateId"] == "u-99"
+
+
 def test_unknown_empty_text() -> None:
     db = StubDatabases()
     orch = _orchestrator(db)

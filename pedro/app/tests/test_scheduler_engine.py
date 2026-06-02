@@ -35,6 +35,10 @@ def _repo() -> ScheduledMessagesRepository:
     return ScheduledMessagesRepository(StubDatabases(), "pedro_prod")
 
 
+def _open_settings() -> dict[str, str]:
+    return {"quietHoursStart": "00:00", "quietHoursEnd": "00:00"}
+
+
 def test_engine_tick_once_dispatches_due_messages() -> None:
     async def run() -> None:
         from pedro.app.agent.llm import StubLLM
@@ -42,7 +46,11 @@ def test_engine_tick_once_dispatches_due_messages() -> None:
         repo = _repo()
         bot = _StubBot()
         d = MessageDispatcher(
-            bot=bot, repo=repo, chat_id=42, llm=StubLLM(scripted=["hello"])  # type: ignore[arg-type]
+            bot=bot,
+            repo=repo,
+            chat_id=42,
+            llm=StubLLM(scripted=["hello"]),  # type: ignore[arg-type]
+            settings_provider=_open_settings,
         )
         engine = SchedulerEngine(repo=repo, dispatcher=d, tick_seconds=5)
         past = datetime.now(timezone.utc) - timedelta(days=2)
@@ -111,7 +119,11 @@ def test_engine_start_stop_runs_a_tick() -> None:
         repo = _repo()
         bot = _StubBot()
         d = MessageDispatcher(
-            bot=bot, repo=repo, chat_id=42, llm=StubLLM(scripted=["hi"])  # type: ignore[arg-type]
+            bot=bot,
+            repo=repo,
+            chat_id=42,
+            llm=StubLLM(scripted=["hi"]),  # type: ignore[arg-type]
+            settings_provider=_open_settings,
         )
         engine = SchedulerEngine(repo=repo, dispatcher=d, tick_seconds=1)
         past = datetime.now(timezone.utc) - timedelta(seconds=1)
