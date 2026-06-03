@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pedro Architecture</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0f172a; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; height: 100vh; }
+
+  #toolbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    background: #1e293b; border-bottom: 1px solid #334155;
+    padding: 8px 20px; display: flex; align-items: center; gap: 16px;
+  }
+  #toolbar h1 { color: #f8fafc; font-size: 16px; font-weight: 600; }
+  #toolbar span { color: #94a3b8; font-size: 13px; }
+  #toolbar .badge {
+    background: #3b82f6; color: #fff; font-size: 11px; font-weight: 600;
+    padding: 2px 8px; border-radius: 999px; margin-left: 4px;
+  }
+  #toolbar button {
+    background: #334155; color: #e2e8f0; border: none; cursor: pointer;
+    padding: 4px 12px; border-radius: 6px; font-size: 12px; margin-left: auto;
+  }
+  #toolbar button:hover { background: #475569; }
+
+  #container {
+    position: fixed; top: 45px; left: 0; right: 0; bottom: 0;
+    display: flex;
+  }
+
+  #diagram {
+    flex: 1; overflow: hidden; position: relative;
+  }
+  #diagram svg { width: 100%; height: 100%; }
+  .mermaid {
+    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  }
+
+  #sidebar {
+    width: 340px; background: #1e293b; border-left: 1px solid #334155;
+    overflow-y: auto; padding: 16px; display: none;
+  }
+  #sidebar.visible { display: block; }
+  #sidebar h2 { color: #f8fafc; font-size: 14px; font-weight: 600; margin-bottom: 12px; }
+  #sidebar .tool-list { list-style: none; }
+  #sidebar .tool-list li {
+    background: #334155; color: #e2e8f0; padding: 8px 12px; border-radius: 6px;
+    margin-bottom: 6px; font-size: 12px; border-left: 3px solid #3b82f6;
+  }
+  #sidebar .tool-list li .tool-desc { color: #94a3b8; font-size: 11px; margin-top: 2px; }
+  #sidebar .close-btn {
+    float: right; background: none; border: none; color: #94a3b8;
+    cursor: pointer; font-size: 18px;
+  }
+  #sidebar .close-btn:hover { color: #fff; }
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <h1>Pedro Architecture</h1>
+  <span>Pan: scroll · Zoom: cmd+scroll / pinch</span>
+  <span class="badge">34 tools</span>
+  <span class="badge" style="background:#8b5cf6">15 collections</span>
+  <span class="badge" style="background:#059669">LLM-driven</span>
+  <button onclick="location.reload()">Reset view</button>
+</div>
+
+<div id="container">
+  <div id="diagram">
+    <pre class="mermaid">
+flowchart LR
+    subgraph TG["📱 Telegram"]
+        USER[/"User Message"/]
+        BOT["Bot Reply"]
+    end
+
+    subgraph API["🌐 FastAPI"]
+        WH["POST /api/webhook"]
+        SEC["Secret Validated"]
+        IDEM["Idempotency"]
+    end
+
+    subgraph ORCH["🧠 Orchestrator"]
+        CTX["Context Load"]
+        MEM["Memory Recall"]
+        RT["LLM Router"]
+        PLAN["Planner"]
+        EX["Execute Tool"]
+        REPLY["Craft Reply"]
+    end
+
+    subgraph LLM["🤖 LLM Decisions"]
+        RTR_MSG["Message + Context + Schema + Memories"]
+        RTR_OUT1["→ tool + args"]
+        RTR_OUT2["→ steps[0..2]\n  $step0/$last"]
+        RTR_OUT3["→ null + reply"]
+    end
+
+    subgraph TOOLS["🔧 34 Tools"]
+        TXN["📊 Transactions"]
+        REC["🔄 Recurring"]
+        BGT["📋 Budgets"]
+        GL["🎯 Goals"]
+        ACC["🏦 Accounts"]
+        CAT["📁 Categories"]
+        RPT["📈 Reports"]
+        SET["⚙️ Settings"]
+        CORR["🔍 Corrections"]
+        MEMT["💭 Memory"]
+    end
+
+    subgraph SVC["💰 Finance Services"]
+        TXN_S["Transactions Service"]
+        REC_S["Recurring Service"]
+        BGT_S["Budget Service"]
+        GL_S["Goal Service"]
+        ACC_S["Account Service"]
+        CAT_S["Category Service"]
+        CORR_S["Correction Service"]
+    end
+
+    subgraph DATA["🗃️ Appwrite — 15 Collections"]
+        P["owner_profile"]
+        S["settings"]
+        T["transactions"]
+        R["recurring_payments"]
+        B["budgets"]
+        G["goals"]
+        A["accounts"]
+        C["categories"]
+        CR["correction_rules"]
+        E["conversation_events"]
+        M["memories"]
+        SH["scheduled_messages"]
+    end
+
+    subgraph MEMS["🗄️ Qdrant — Memory"]
+        TURN["turn (30d TTL)"]
+        FACT["fact (durable)"]
+        VEC["text-embedding-3-small\n1536d · COSINE"]
+    end
+
+    USER --> WH --> SEC --> IDEM --> CTX
+    CTX --> MEM --> RT
+    RT --> RTR_MSG
+    RTR_MSG --> RTR_OUT1 & RTR_OUT2 & RTR_OUT3
+    RTR_OUT1 & RTR_OUT2 --> PLAN --> EX
+    RTR_OUT3 --> REPLY
+    EX --> SVC
+    EX --> REPLY
+    REPLY --> BOT
+
+    TOOLS -.-> RT
+    SVC -.-> DATA
+    MEM --> MEMS
+    MEMS --> VEC --> TURN & FACT
+    MEM -.-> DATA
+    M -.-> MEM
+
+    click TXN callback "6 tools: add, find, update, delete, weekly summary, period summary"
+    click REC callback "5 tools: add, list, mark paid, update, delete"
+    click BGT callback "4 tools: create, get status, update, delete"
+    click GL callback "4 tools: create, get status, update progress, delete"
+    click ACC callback "5 tools: create, list, balances, reconcile, delete"
+    click CAT callback "2 tools: create, list"
+    click RPT callback "3 tools: compare period, anomalies, cashflow forecast"
+    click SET callback "2 tools: update owner profile, update settings"
+    click CORR callback "2 tools: list, delete"
+    click MEMT callback "1 tool: remember fact"
+    click RT callback "Router: LLM decides tool/plan/chat each message"
+    click EX callback "Execution: Pydantic validates args before any side effect"
+    click CTX callback "Context: owner profile, settings, active budgets/goals, recent turns"
+    click MEM callback "Memory: semantic search over facts + chronological turns"
+    click WH callback "Webhook: 3s budget, validated secret, owner-only"
+    click VEC callback "Vectors: OpenAI text-embedding-3-small, 1536 dimensions"
+
+    classDef tel fill:#26A5E4,color:#fff
+    classDef api fill:#6B5B95,color:#fff
+    classDef agent fill:#FF6B35,color:#fff
+    classDef tools fill:#00B4D8,color:#fff
+    classDef svc fill:#2EC4B6,color:#fff
+    classDef data fill:#E63946,color:#fff
+    classDef mem fill:#8338EC,color:#fff
+    classDef llm fill:#F4A261,color:#1D3557
+
+    class USER,BOT tel
+    class WH,SEC,IDEM api
+    class CTX,MEM,RT,PLAN,EX,REPLY agent
+    class TXN,REC,BGT,GL,ACC,CAT,RPT,SET,CORR,MEMT tools
+    class TXN_S,REC_S,BGT_S,GL_S,ACC_S,CAT_S,CORR_S svc
+    class P,S,T,R,B,G,A,C,CR,E,M,SH data
+    class TURN,FACT,VEC mem
+    class RTR_MSG,RTR_OUT1,RTR_OUT2,RTR_OUT3 llm
+    </pre>
+  </div>
+
+  <div id="sidebar">
+    <button class="close-btn" onclick="document.getElementById('sidebar').classList.remove('visible')">&times;</button>
+    <h2 id="sidebar-title">Tools</h2>
+    <ul id="sidebar-content" class="tool-list"></ul>
+  </div>
+</div>
+
+<script>
+  const toolData = {
+    "📊 Transactions": [
+      {"name": "add_transaction", "desc": "Log an expense or income (amount, category, merchant, date)"},
+      {"name": "find_transactions", "desc": "Search past transactions by category, merchant, date range, amount"},
+      {"name": "update_transaction", "desc": "Correct a transaction's amount, category, type, merchant, or date"},
+      {"name": "delete_transaction", "desc": "Remove a transaction (requires confirmation)"},
+      {"name": "get_weekly_summary", "desc": "Total spent/received this week, grouped by category"},
+      {"name": "get_period_summary", "desc": "Summary for a custom date range (days, start/end date)"}
+    ],
+    "🔄 Recurring": [
+      {"name": "add_recurring_payment", "desc": "Register a recurring bill or income (cycle, amount, start date)"},
+      {"name": "list_recurring_payments", "desc": "Show all recurring payments with next due dates"},
+      {"name": "mark_recurring_paid", "desc": "Mark a recurring payment as paid this cycle"},
+      {"name": "update_recurring_payment", "desc": "Change amount, cycle, category, or status"},
+      {"name": "delete_recurring_payment", "desc": "Remove a recurring payment (requires confirmation)"}
+    ],
+    "📋 Budgets": [
+      {"name": "create_budget", "desc": "Set a spending budget for a category (amount, period, auto-dates)"},
+      {"name": "get_budget_status", "desc": "Check how much of a budget has been spent"},
+      {"name": "update_budget", "desc": "Change budget amount, period, or category"},
+      {"name": "delete_budget", "desc": "Remove a budget"}
+    ],
+    "🎯 Goals": [
+      {"name": "create_goal", "desc": "Create a savings goal with target amount and deadline"},
+      {"name": "get_goal_status", "desc": "Check progress on a savings goal"},
+      {"name": "update_goal_progress", "desc": "Manually adjust current amount toward a goal"},
+      {"name": "delete_goal", "desc": "Remove a savings goal (requires confirmation)"}
+    ],
+    "🏦 Accounts": [
+      {"name": "create_account", "desc": "Add a wallet, bank account, or mobile money account"},
+      {"name": "list_accounts", "desc": "List all accounts with balances"},
+      {"name": "get_account_balances", "desc": "Get current balance of all accounts"},
+      {"name": "reconcile_account", "desc": "Reconcile an account balance (adjusts to stated amount)"},
+      {"name": "delete_account", "desc": "Soft-close an account (sets status to closed)"}
+    ],
+    "📁 Categories": [
+      {"name": "create_category", "desc": "Create a custom spending/income category"},
+      {"name": "list_categories", "desc": "List all available categories"}
+    ],
+    "📈 Reports": [
+      {"name": "compare_period_summary", "desc": "Compare spending/income between two periods"},
+      {"name": "get_spending_anomalies", "desc": "Detect unusual spending patterns"},
+      {"name": "get_cashflow_forecast", "desc": "Project future cashflow based on recurring payments"}
+    ],
+    "⚙️ Settings": [
+      {"name": "update_owner_profile", "desc": "Set display name, default currency, timezone"},
+      {"name": "update_settings", "desc": "Change tone, roast level, roast enabled, proactive messages"}
+    ],
+    "🔍 Corrections": [
+      {"name": "list_correction_rules", "desc": "Show automated correction rules"},
+      {"name": "delete_correction_rule", "desc": "Remove a correction rule"}
+    ],
+    "💭 Memory": [
+      {"name": "remember_fact", "desc": "Store a fact Pedro should remember long-term"}
+    ]
+  };
+
+  const nodeToolMap = {
+    "📊 Transactions": "📊 Transactions",
+    "🔄 Recurring": "🔄 Recurring",
+    "📋 Budgets": "📋 Budgets",
+    "🎯 Goals": "🎯 Goals",
+    "🏦 Accounts": "🏦 Accounts",
+    "📁 Categories": "📁 Categories",
+    "📈 Reports": "📈 Reports",
+    "⚙️ Settings": "⚙️ Settings",
+    "🔍 Corrections": "🔍 Corrections",
+    "💭 Memory": "💭 Memory"
+  };
+
+  window.callback = function(nodeId) {
+    const label = nodeId.trim();
+    const key = nodeToolMap[label];
+    if (key && toolData[key]) {
+      showTools(key, toolData[key]);
+    } else if (label.includes("Router")) {
+      showInfo("🧠 LLM Router", [
+        "Receives: message + schema + live data + 34 tool schemas + context + memories",
+        "Decides per message: pick a tool, plan multi-step, or chat",
+        "Multi-step: max 3 steps with $step0/$last placeholder resolution",
+        "Tools validated by Pydantic before execution"
+      ]);
+    } else if (label.includes("Execution")) {
+      showInfo("✅ Pydantic Validation", [
+        "Every tool has a Pydantic input model",
+        "Args validated before any side effect runs",
+        "LLM cannot fabricate categories, amounts, or IDs",
+        "Rejected args return error to orchestrator"
+      ]);
+    } else if (label.includes("Context")) {
+      showInfo("📋 Per-Message Context", [
+        "Owner profile: displayName, defaultCurrency, timezone",
+        "Settings: tone, roastLevel, roastEnabled",
+        "Active budgets: name, amount, spent",
+        "Active goals: name, target, current",
+        "Recent turns: last 10 conversation messages"
+      ]);
+    } else if (label.includes("Memory")) {
+      showInfo("🗄️ Tiered Memory", [
+        "kind='turn': conversation turns, 30-day TTL",
+        "kind='fact': durable facts, 7-day dedup",
+        "Vector: OpenAI text-embedding-3-small (1536d)",
+        "Store: Qdrant self-hosted, COSINE distance",
+        "Recall: semantic search top_k=5 per message"
+      ]);
+    } else if (label.includes("Webhook")) {
+      showInfo("🌐 Webhook", [
+        "Route: POST /api/webhook",
+        "Budget: 3 second response time",
+        "Security: x-telegram-bot-api-secret-token validation",
+        "Idempotency: conversation_events.updateId in Appwrite",
+        "Owner-only: rejects non-owner chats silently"
+      ]);
+    } else if (label.includes("Vectors")) {
+      showInfo("🧬 Embeddings", [
+        "Model: OpenAI text-embedding-3-small",
+        "Dimensions: 1536",
+        "Distance: COSINE",
+        "Collection: pedro_memories"
+      ]);
+    }
+  };
+
+  function showTools(title, tools) {
+    const sidebar = document.getElementById('sidebar');
+    const titleEl = document.getElementById('sidebar-title');
+    const content = document.getElementById('sidebar-content');
+    titleEl.textContent = title + ` (${tools.length} tools)`;
+    content.innerHTML = tools.map(t =>
+      `<li><strong>${t.name}</strong><div class="tool-desc">${t.desc}</div></li>`
+    ).join('');
+    sidebar.classList.add('visible');
+  }
+
+  function showInfo(title, lines) {
+    const sidebar = document.getElementById('sidebar');
+    const titleEl = document.getElementById('sidebar-title');
+    const content = document.getElementById('sidebar-content');
+    titleEl.textContent = title;
+    content.innerHTML = lines.map(l =>
+      `<li>${l}</li>`
+    ).join('');
+    sidebar.classList.add('visible');
+  }
+
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    themeVariables: {
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '13px',
+      primaryColor: '#1e293b',
+      primaryTextColor: '#e2e8f0',
+      primaryBorderColor: '#334155',
+      lineColor: '#475569',
+      secondaryColor: '#0f172a',
+      tertiaryColor: '#1e293b'
+    },
+    flowchart: {
+      useMaxWidth: true,
+      htmlLabels: true,
+      curve: 'basis',
+      padding: 20
+    }
+  });
+</script>
+
+</body>
+</html>
