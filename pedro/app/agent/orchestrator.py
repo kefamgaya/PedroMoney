@@ -695,6 +695,13 @@ def _short_json(result: dict) -> str:
 
 def _bro_fallback_reply(text: str) -> str:
     lowered = text.lower()
+    if any(w in lowered for w in ("who are you", "introduce yourself", "what can you do", "what do you do")):
+        return (
+            "Yo, I'm Pedro — your personal finance AI. I track expenses and income, "
+            "manage recurring bills, budgets, savings goals, and accounts. "
+            "I can run reports, forecasts, detect weird spending, and answer "
+            "anything about your money. Just tell me what you spent or earned."
+        )
     if "hi" in lowered or "hello" in lowered or "hey" in lowered:
         return "Yo bro. Tell me what you spent, what came in, or what bill just hit."
     if "thanks" in lowered or "thank you" in lowered:
