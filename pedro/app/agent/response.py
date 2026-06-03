@@ -161,6 +161,17 @@ def format_account_balances(result: dict) -> str:
     return "\n".join(lines)
 
 
+def format_create_budget(result: dict) -> str:
+    if not result:
+        return "Budget created."
+    name = result.get("name", "Budget")
+    amount = int(result.get("amount", 0))
+    currency = result.get("currency", "TZS")
+    category = result.get("categoryId", "other_expense")
+    period = result.get("period", "monthly")
+    return f"Budget created: {name} — {amount:,} {currency}/{period} on {category}."
+
+
 def format_create_account(result: dict) -> str:
     return f"Created account: {result.get('name', 'Account')} ({result.get('type', 'cash')})."
 
@@ -231,6 +242,7 @@ FORMATTERS = {
     Intent.SPENDING_ANOMALIES: format_spending_anomalies,
     Intent.CASHFLOW_FORECAST: format_cashflow_forecast,
     Intent.CREATE_GOAL: format_create_goal,
+    Intent.CREATE_BUDGET: format_create_budget,
     Intent.CREATE_ACCOUNT: format_create_account,
     Intent.LIST_ACCOUNTS: format_list_accounts,
     Intent.RECONCILE_ACCOUNT: format_reconcile_account,

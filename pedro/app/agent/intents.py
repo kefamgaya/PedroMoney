@@ -26,6 +26,7 @@ class Intent(str, Enum):
     CREATE_ACCOUNT = "create_account"
     LIST_ACCOUNTS = "list_accounts"
     RECONCILE_ACCOUNT = "reconcile_account"
+    CREATE_BUDGET = "create_budget"
     STORE_MEMORY = "store_memory"
     UNKNOWN = "unknown"
 

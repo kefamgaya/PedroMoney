@@ -22,6 +22,18 @@ class AddTransactionInput(BaseModel):
     idempotency_key: str | None = Field(default=None, max_length=64)
 
 
+class AddBudgetInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    category: str = Field(default="other_expense", min_length=1, max_length=64)
+    amount: int = Field(gt=0)
+    currency: str = Field(default="TZS", min_length=1, max_length=8)
+    period: str = Field(default="monthly", pattern="^(weekly|monthly|custom)$")
+    period_start: str | None = None
+    period_end: str | None = None
+
+
 class GetBudgetStatusInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -433,6 +445,38 @@ def build_default_registry(
     async def delete_goal(payload: DeleteGoalInput) -> dict:
         return await goals_service.delete(payload.goal_id)
 
+    async def add_budget(payload: AddBudgetInput) -> dict:
+        from datetime import timedelta
+        from calendar import monthrange
+
+        from pedro.app.finance.schemas import BudgetCreate, BudgetPeriod
+
+        start = (
+            date.fromisoformat(payload.period_start)
+            if payload.period_start
+            else date.today()
+        )
+        if payload.period_end:
+            end = date.fromisoformat(payload.period_end)
+        elif payload.period == "monthly":
+            _, last_day = monthrange(start.year, start.month)
+            end = date(start.year, start.month, last_day)
+        elif payload.period == "weekly":
+            end = start + timedelta(days=6)
+        else:
+            end = start
+        return await budgets_service.create(
+            BudgetCreate(
+                name=payload.name,
+                category=payload.category,
+                amount=payload.amount,
+                currency=payload.currency,
+                period=BudgetPeriod(payload.period),
+                period_start=start,
+                period_end=end,
+            )
+        )
+
     async def add_recurring_payment(payload: AddRecurringPaymentInput) -> dict:
         from pedro.app.finance.schemas import (
             RecurringPaymentCreate,
@@ -493,6 +537,14 @@ def build_default_registry(
             description="Log an expense, income, transfer, or adjustment.",
             input_model=AddTransactionInput,
             handler=add_transaction,
+        )
+    )
+    registry.register(
+        Tool(
+            name="add_budget",
+            description="Create a new budget. The LLM should auto-compute period_start/period_end if not given (period_start defaults to today, period_end computed from period).",
+            input_model=AddBudgetInput,
+            handler=add_budget,
         )
     )
     registry.register(

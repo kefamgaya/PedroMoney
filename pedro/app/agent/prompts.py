@@ -125,6 +125,7 @@ Intent guide:
 - ask_budget: user is asking about budget status or affordability.
 - goal_status: user is asking about savings goal progress.
 - create_goal: user wants to create a new savings goal with a target.
+- create_budget: user wants to set a spending budget for a category.
 - delete_transaction: user wants to delete a past transaction.
 - delete_goal: user wants to delete a goal.
 - update_owner_profile: user is telling you their name or how to address them.
