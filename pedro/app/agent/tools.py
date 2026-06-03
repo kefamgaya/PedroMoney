@@ -1,8 +1,8 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class AddTransactionInput(BaseModel):
@@ -10,6 +10,8 @@ class AddTransactionInput(BaseModel):
 
     type: str = Field(pattern="^(expense|income|transfer|adjustment)$")
     amount: int = Field(gt=0)
+    account_id: str | None = Field(default=None, min_length=1, max_length=64)
+    destination_account_id: str | None = Field(default=None, min_length=1, max_length=64)
     category: str = Field(min_length=1, max_length=64)
     currency: str = Field(default="TZS", min_length=1, max_length=8)
     date: datetime
@@ -36,10 +38,37 @@ class GetWeeklySummaryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class GetSpendingAnomaliesInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    days: int = Field(default=7, ge=1, le=90)
+    lookback_days: int = Field(default=30, ge=7, le=365)
+    min_amount: int = Field(default=10000, ge=0)
+
+
 class GetPeriodSummaryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    period: str = Field(pattern="^(day|week|month)$")
+    period: str | None = Field(default=None, pattern="^(day|week|month)$")
+    days: int | None = Field(default=None, ge=1, le=365)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        has_range = self.start_date is not None or self.end_date is not None
+        choices = int(self.period is not None) + int(self.days is not None) + int(has_range)
+        if choices != 1:
+            raise ValueError("Provide exactly one of period, days, or start_date/end_date")
+        if has_range and (self.start_date is None or self.end_date is None):
+            raise ValueError("Both start_date and end_date are required for a custom range")
+        if self.start_date is not None and self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
+class ComparePeriodSummaryInput(GetPeriodSummaryInput):
+    pass
 
 
 class CreateGoalInput(BaseModel):
@@ -73,6 +102,32 @@ class DeleteGoalInput(BaseModel):
     goal_id: str = Field(min_length=1, max_length=128)
 
 
+class FindTransactionsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: int | None = Field(default=None, gt=0)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    tx_type: str | None = Field(default=None, pattern="^(expense|income|transfer|adjustment)$")
+    merchant: str | None = Field(default=None, max_length=128)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class UpdateTransactionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=128)
+    type: str | None = Field(default=None, pattern="^(expense|income|transfer|adjustment)$")
+    amount: int | None = Field(default=None, gt=0)
+    account_id: str | None = Field(default=None, min_length=1, max_length=64)
+    destination_account_id: str | None = Field(default=None, min_length=1, max_length=64)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    merchant: str | None = Field(default=None, max_length=128)
+    date: datetime | None = None
+    notes: str | None = Field(default=None, max_length=1024)
+
+
 class AddRecurringPaymentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -80,6 +135,7 @@ class AddRecurringPaymentInput(BaseModel):
     type: str = Field(pattern="^(expense|income)$")
     amount: int = Field(gt=0)
     currency: str = Field(default="TZS", min_length=1, max_length=8)
+    account_id: str | None = Field(default=None, min_length=1, max_length=64)
     category: str = Field(min_length=1, max_length=64)
     merchant: str | None = Field(default=None, max_length=128)
     billing_cycle: str = Field(
@@ -113,6 +169,45 @@ class DeleteRecurringPaymentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     document_id: str = Field(min_length=1, max_length=128)
+
+
+class UpdateOwnerProfileInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str = Field(min_length=1, max_length=128)
+
+
+class CreateAccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    account_type: str = Field(pattern="^(cash|bank|mobile_money|wallet|credit|savings)$")
+    currency: str = Field(default="TZS", min_length=1, max_length=8)
+    opening_balance: int = 0
+    is_default: bool = False
+
+
+class ListAccountsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class GetAccountBalancesInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    as_of_date: datetime | None = None
+
+
+class ReconcileAccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(min_length=1, max_length=128)
+    actual_balance: int
+
+
+class GetCashflowForecastInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    days: int = Field(default=30, ge=1, le=180)
 
 
 @dataclass
@@ -158,6 +253,9 @@ def build_default_registry(
     goals_service,
     settings_service,
     report_service,
+    accounts_service=None,
+    owner_profile_repo=None,
+    owner_chat_id: str = "owner",
     recurring_payments_service=None,
 ) -> ToolRegistry:
     registry = ToolRegistry()
@@ -169,6 +267,8 @@ def build_default_registry(
             TransactionCreate(
                 type=TransactionType(payload.type),
                 amount=payload.amount,
+                account_id=payload.account_id,
+                destination_account_id=payload.destination_account_id,
                 category=payload.category,
                 currency=payload.currency,
                 date=payload.date,
@@ -197,8 +297,31 @@ def build_default_registry(
     async def get_weekly_summary(_: GetWeeklySummaryInput) -> dict:
         return await report_service.weekly_summary()
 
+    async def compare_period_summary(payload: ComparePeriodSummaryInput) -> dict:
+        return await report_service.compare_periods(
+            period=payload.period,
+            days=payload.days,
+            start_date=payload.start_date.date() if payload.start_date else None,
+            end_date=payload.end_date.date() if payload.end_date else None,
+        )
+
+    async def get_spending_anomalies(payload: GetSpendingAnomaliesInput) -> dict:
+        return await report_service.spending_anomalies(
+            days=payload.days,
+            lookback_days=payload.lookback_days,
+            min_amount=payload.min_amount,
+        )
+
+    async def get_cashflow_forecast(payload: GetCashflowForecastInput) -> dict:
+        return await report_service.cashflow_forecast(days=payload.days)
+
     async def get_period_summary(payload: GetPeriodSummaryInput) -> dict:
-        return await report_service.period_summary(period=payload.period)
+        return await report_service.period_summary(
+            period=payload.period,
+            days=payload.days,
+            start_date=payload.start_date.date() if payload.start_date else None,
+            end_date=payload.end_date.date() if payload.end_date else None,
+        )
 
     async def create_goal(payload: CreateGoalInput) -> dict:
         from pedro.app.finance.schemas import GoalCreate, GoalPriority
@@ -226,6 +349,82 @@ def build_default_registry(
             merged["tone"] = payload.tone
         return await settings_service.upsert_default(merged)
 
+    async def update_owner_profile(payload: UpdateOwnerProfileInput) -> dict:
+        if owner_profile_repo is None:
+            raise RuntimeError("owner_profile_repo not wired")
+        existing = await owner_profile_repo.get_or_create(
+            {
+                "telegramUserId": owner_chat_id,
+                "telegramChatId": owner_chat_id,
+            }
+        )
+        return await owner_profile_repo.update(
+            existing["$id"],
+            {
+                "displayName": payload.display_name,
+                "updatedAt": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+
+    async def create_account(payload: CreateAccountInput) -> dict:
+        if accounts_service is None:
+            raise RuntimeError("accounts_service not wired")
+        return await accounts_service.create(
+            name=payload.name,
+            account_type=payload.account_type,
+            currency=payload.currency,
+            opening_balance=payload.opening_balance,
+            is_default=payload.is_default,
+        )
+
+    async def list_accounts(_: ListAccountsInput) -> dict:
+        if accounts_service is None:
+            raise RuntimeError("accounts_service not wired")
+        return {"items": await accounts_service.list_accounts()}
+
+    async def get_account_balances(payload: GetAccountBalancesInput) -> dict:
+        if accounts_service is None:
+            raise RuntimeError("accounts_service not wired")
+        as_of = payload.as_of_date.isoformat() if payload.as_of_date else None
+        return await accounts_service.balances(as_of=as_of)
+
+    async def reconcile_account(payload: ReconcileAccountInput) -> dict:
+        if accounts_service is None:
+            raise RuntimeError("accounts_service not wired")
+        return await accounts_service.reconcile(
+            account_id=payload.account_id,
+            actual_balance=payload.actual_balance,
+        )
+
+    async def find_transactions(payload: FindTransactionsInput) -> dict:
+        items = await transactions_service.find(
+            amount=payload.amount,
+            category=payload.category,
+            tx_type=payload.tx_type,
+            merchant=payload.merchant,
+            start_date=payload.start_date.date() if payload.start_date else None,
+            end_date=payload.end_date.date() if payload.end_date else None,
+            limit=payload.limit,
+        )
+        return {"items": items}
+
+    async def update_transaction(payload: UpdateTransactionInput) -> dict:
+        from pedro.app.finance.schemas import TransactionType, TransactionUpdate
+
+        return await transactions_service.update(
+            payload.document_id,
+            TransactionUpdate(
+                type=TransactionType(payload.type) if payload.type else None,
+                amount=payload.amount,
+                account_id=payload.account_id,
+                destination_account_id=payload.destination_account_id,
+                category=payload.category,
+                merchant=payload.merchant,
+                date=payload.date,
+                notes=payload.notes,
+            ),
+        )
+
     async def delete_transaction(payload: DeleteTransactionInput) -> dict:
         existing = await transactions_service.get(payload.document_id)
         await transactions_service.delete(payload.document_id)
@@ -249,6 +448,7 @@ def build_default_registry(
                 type=TransactionType(payload.type),
                 amount=payload.amount,
                 currency=payload.currency,
+                account_id=payload.account_id,
                 category=payload.category,
                 merchant=payload.merchant,
                 billing_cycle=RecurringPaymentFrequency(payload.billing_cycle),
@@ -317,8 +517,32 @@ def build_default_registry(
     )
     registry.register(
         Tool(
+            name="compare_period_summary",
+            description="Compare a current period against the previous matching period using deterministic finance data.",
+            input_model=ComparePeriodSummaryInput,
+            handler=compare_period_summary,
+        )
+    )
+    registry.register(
+        Tool(
+            name="get_spending_anomalies",
+            description="Detect unusual spending in the recent window compared with prior history.",
+            input_model=GetSpendingAnomaliesInput,
+            handler=get_spending_anomalies,
+        )
+    )
+    registry.register(
+        Tool(
+            name="get_cashflow_forecast",
+            description="Project spending and end balance for the next N days using deterministic history.",
+            input_model=GetCashflowForecastInput,
+            handler=get_cashflow_forecast,
+        )
+    )
+    registry.register(
+        Tool(
             name="get_period_summary",
-            description="Aggregate spending and income for a day, week, or month.",
+            description="Aggregate spending and income for a day, week, month, or custom date range, including net and closing balance.",
             input_model=GetPeriodSummaryInput,
             handler=get_period_summary,
         )
@@ -337,6 +561,62 @@ def build_default_registry(
             description="Update tone, roast level, or proactive message preferences.",
             input_model=UpdateSettingsInput,
             handler=update_settings,
+        )
+    )
+    registry.register(
+        Tool(
+            name="update_owner_profile",
+            description="Update durable owner profile fields like display name. Use when the user tells you their name or how to address them.",
+            input_model=UpdateOwnerProfileInput,
+            handler=update_owner_profile,
+        )
+    )
+    registry.register(
+        Tool(
+            name="create_account",
+            description="Create a tracked account or wallet with an opening balance for real-world balance tracking.",
+            input_model=CreateAccountInput,
+            handler=create_account,
+        )
+    )
+    registry.register(
+        Tool(
+            name="list_accounts",
+            description="List the user's active accounts and wallets.",
+            input_model=ListAccountsInput,
+            handler=list_accounts,
+        )
+    )
+    registry.register(
+        Tool(
+            name="get_account_balances",
+            description="Get current or as-of balances for tracked accounts using opening balances plus transactions.",
+            input_model=GetAccountBalancesInput,
+            handler=get_account_balances,
+        )
+    )
+    registry.register(
+        Tool(
+            name="reconcile_account",
+            description="Reconcile an account to an actual observed balance and store the adjustment in the account baseline.",
+            input_model=ReconcileAccountInput,
+            handler=reconcile_account,
+        )
+    )
+    registry.register(
+        Tool(
+            name="find_transactions",
+            description="Find recent transactions by amount, category, type, merchant, or date range. Use this first when the owner refers to a past transaction vaguely.",
+            input_model=FindTransactionsInput,
+            handler=find_transactions,
+        )
+    )
+    registry.register(
+        Tool(
+            name="update_transaction",
+            description="Correct a transaction by document id when the owner wants to fix amount, category, merchant, note, date, or type.",
+            input_model=UpdateTransactionInput,
+            handler=update_transaction,
         )
     )
     registry.register(

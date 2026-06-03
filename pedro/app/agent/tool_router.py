@@ -17,6 +17,7 @@ message it sees:
 It then returns one of:
 
 - ``{"tool": "<name>", "args": {...}}`` — execute a tool,
+- ``{"steps": [{"tool": "<name>", "args": {...}}, ...]}`` — execute a short multi-step plan,
 - ``{"tool": null, "reply": "..."}`` — no tool, just chat.
 
 All tool args are validated against the tool's Pydantic input model
@@ -46,9 +47,13 @@ and your primary job is real money tracking — not generic chat.
 Decision process:
 1. Read the owner message plus the recent conversation and memories.
 2. Decide whether this is a financial action (log, query, change), a
-   settings change, a memory worth storing, or pure chat.
+   settings/profile change, a memory worth storing, or pure chat.
 3. If it is a financial action, pick exactly one tool from the catalog
-   that matches. Pass the right args based on the input JSON schema.
+   that matches. If the job truly needs multiple actions in sequence,
+   return ``steps`` with at most 3 tool calls. Pass the right args based
+   on the input JSON schema.
+   If a later step needs output from an earlier one, reference it with a
+   placeholder like ``$step0.items.0.$id`` or ``$last.$id``.
 4. If you cannot confidently fill in the required fields, pick the
    tool anyway with your best guess and lower your confidence in the
    ``reason`` field — the orchestrator will ask the owner for the
@@ -70,17 +75,28 @@ Hard rules:
   for a one-off.
 - For deletes, always use the delete tool. The orchestrator will
   confirm before running.
+- When the owner tells you their name or how they want to be addressed,
+  use ``update_owner_profile`` with ``display_name``.
+- When the owner refers to a past transaction vaguely ("that lunch one",
+  "the 15k food expense", "fix yesterday's transport"), use
+  ``find_transactions`` first unless a transaction id is already obvious
+  from recent context, then use ``update_transaction`` or
+  ``delete_transaction``.
 - When the owner says "i got paid" or "salary came in" with no amount
   but they have a recurring salary payment, prefer
   ``mark_recurring_paid`` over asking.
 - When the owner asks a question (budget, goal, summary), use the
   read-only query tool (get_*, period/weekly summary).
+- For requests like "last 3 days", "past 7 days", or explicit date
+  ranges, use ``get_period_summary`` with ``days`` or
+  ``start_date``/``end_date`` instead of forcing ``day|week|month``.
 
 Output STRICT JSON only, no prose, no markdown fences:
 
 {
   "tool": "<tool_name>" or null,
   "args": { ... } or null,
+  "steps": [{"tool": "...", "args": {...}}] or null,
   "reason": "<one short sentence explaining the decision>"
 }
 """
@@ -92,6 +108,7 @@ class RouterDecision:
     args: dict[str, Any] | None
     reason: str
     raw_reply: str | None = None
+    steps: list[dict[str, Any]] | None = None
 
 
 class ToolRouter:
@@ -164,6 +181,17 @@ class ToolRouter:
 
         owner_name = (context.owner or {}).get("displayName") if context.owner else None
         name_clause = f" The owner's name is {owner_name}." if owner_name else ""
+        profile_block = ""
+        if context.owner:
+            profile_bits = []
+            if context.owner.get("displayName"):
+                profile_bits.append(f"displayName={context.owner.get('displayName')}")
+            if context.owner.get("defaultCurrency"):
+                profile_bits.append(f"defaultCurrency={context.owner.get('defaultCurrency')}")
+            if context.owner.get("timezone"):
+                profile_bits.append(f"timezone={context.owner.get('timezone')}")
+            if profile_bits:
+                profile_block = ", ".join(profile_bits)
 
         budget_block = ""
         if context.active_budgets:
@@ -212,6 +240,9 @@ Active goals:
 Relevant long-term memories:
 {memory_block or "(none)"}
 
+Pinned owner profile:
+{profile_block or "(none)"}
+
 Recent conversation (oldest first):
 {recent_block or "(none)"}
 
@@ -259,6 +290,31 @@ Decide and reply with strict JSON.
             )
 
         reason = str(data.get("reason") or "").strip()
+        steps = data.get("steps")
+        if isinstance(steps, list) and steps:
+            parsed_steps: list[dict[str, Any]] = []
+            for step in steps[:3]:
+                if not isinstance(step, dict):
+                    continue
+                step_tool = step.get("tool")
+                step_args = step.get("args")
+                if step_tool not in tool_names or not isinstance(step_args, dict):
+                    return RouterDecision(
+                        tool_name=None,
+                        args=None,
+                        reason="router returned invalid plan step",
+                        raw_reply=raw,
+                    )
+                parsed_steps.append({"tool": step_tool, "args": step_args})
+            if parsed_steps:
+                first = parsed_steps[0]
+                return RouterDecision(
+                    tool_name=first["tool"],
+                    args=first["args"],
+                    reason=reason or "router returned multi-step plan",
+                    raw_reply=raw,
+                    steps=parsed_steps,
+                )
         tool_name = data.get("tool")
         if tool_name is None or tool_name == "":
             return RouterDecision(

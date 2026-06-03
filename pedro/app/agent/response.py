@@ -74,13 +74,27 @@ def format_period_summary(result: dict) -> str:
     spent = int(result.get("total_spent", 0))
     income = int(result.get("total_income", 0))
     net = int(result.get("net", income - spent))
+    balance = int(result.get("closing_balance", 0))
     count = int(result.get("transaction_count", 0))
     top = result.get("top_categories", [])
     top_str = ", ".join(f"{c['category']} {c['amount']:,}" for c in top[:3]) or "no expenses yet"
-    return (
-        f"{result.get('period_label')}: {count} transactions, spent {spent:,}, income {income:,}, net {net:,}.\n"
-        f"Top categories: {top_str}."
-    )
+    lines = [
+        (
+            f"{result.get('period_label')}: {count} transactions, spent {spent:,}, "
+            f"income {income:,}, net {net:,}, balance {balance:,}."
+        )
+    ]
+    daily = result.get("daily_breakdown", [])
+    if isinstance(daily, list) and len(daily) > 1:
+        lines.extend(
+            (
+                f"{row.get('date')}: spent {int(row.get('total_spent', 0)):,}, "
+                f"income {int(row.get('total_income', 0)):,}, net {int(row.get('net', 0)):,}."
+            )
+            for row in daily[:7]
+        )
+    lines.append(f"Top categories: {top_str}.")
+    return "\n".join(lines)
 
 
 def format_create_goal(result: dict) -> str:
@@ -95,6 +109,103 @@ def format_update_settings(result: dict) -> str:
     if tone == "bestie":
         tone = "bro"
     return f"Settings updated: tone={tone}, roastLevel={result.get('roastLevel', 3)}."
+
+
+def format_update_owner_profile(result: dict) -> str:
+    name = result.get("displayName") or "bro"
+    return f"Locked in. I'll call you {name}."
+
+
+def format_find_transactions(result: dict) -> str:
+    items = result.get("items", [])
+    if not items:
+        return "No matching transactions found."
+    lines = [f"Found {len(items)} matching transactions:"]
+    for idx, item in enumerate(items[:5], start=1):
+        lines.append(
+            (
+                f"{idx}. {item.get('$id')}: {item.get('type', 'transaction')} "
+                f"{int(item.get('amount', 0)):,} {item.get('currency', 'TZS')} "
+                f"on {item.get('categoryId', 'unknown')} at {str(item.get('date', ''))[:10]}"
+            )
+        )
+    return "\n".join(lines)
+
+
+def format_update_transaction(result: dict) -> str:
+    amount = int(result.get("amount", 0))
+    currency = result.get("currency", "TZS")
+    category = result.get("categoryId", "unknown")
+    return f"Updated transaction: {amount:,} {currency} on {category}."
+
+
+def format_compare_summary(result: dict) -> str:
+    current = result.get("current", {})
+    previous = result.get("previous", {})
+    delta_net = int(result.get("delta_net", 0))
+    return (
+        f"{current.get('period_label')}: net {int(current.get('net', 0)):,}, spent {int(current.get('total_spent', 0)):,}.\n"
+        f"Previous: net {int(previous.get('net', 0)):,}, spent {int(previous.get('total_spent', 0)):,}.\n"
+        f"Change in net: {delta_net:,}."
+    )
+
+
+def format_account_balances(result: dict) -> str:
+    rows = result.get("accounts", [])
+    if not rows:
+        return "No accounts yet."
+    lines = [f"Total balance: {int(result.get('total_balance', 0)):,}."]
+    for row in rows[:5]:
+        account = row.get("account", {})
+        lines.append(f"{account.get('name', 'Account')}: {int(row.get('balance', 0)):,} {account.get('currency', 'TZS')}.")
+    return "\n".join(lines)
+
+
+def format_create_account(result: dict) -> str:
+    return f"Created account: {result.get('name', 'Account')} ({result.get('type', 'cash')})."
+
+
+def format_list_accounts(result: dict) -> str:
+    items = result.get("items", [])
+    if not items:
+        return "No accounts yet."
+    return "\n".join(
+        f"{item.get('name', 'Account')}: {item.get('type', 'cash')} ({item.get('currency', 'TZS')})"
+        for item in items[:10]
+    )
+
+
+def format_spending_anomalies(result: dict) -> str:
+    items = result.get("items", [])
+    if not items:
+        return "No unusual spending jumps in that window."
+    lines = ["Possible spending anomalies:"]
+    for item in items[:5]:
+        anomaly_type = item.get("type", "spike")
+        if anomaly_type == "duplicate_charge":
+            lines.append(
+                f"{item.get('date')}: possible duplicate charge at {item.get('merchant', 'merchant')} for {int(item.get('amount', 0)):,} ({item.get('count', 2)} matches)."
+            )
+        else:
+            lines.append(
+                f"{item.get('date')}: {anomaly_type} on {item.get('category', 'unknown')} - {int(item.get('amount', 0)):,} vs baseline {int(item.get('baseline_amount', 0)):,}."
+            )
+    return "\n".join(lines)
+
+
+def format_cashflow_forecast(result: dict) -> str:
+    return (
+        f"Next {int(result.get('forecast_days', 0))} days: start balance {int(result.get('start_balance', 0)):,}, "
+        f"projected expenses {int(result.get('projected_expenses', 0)):,}, projected end balance {int(result.get('projected_end_balance', 0)):,}."
+    )
+
+
+def format_reconcile_account(result: dict) -> str:
+    account = result.get("account", {})
+    return (
+        f"Reconciled {account.get('name', 'account')}: previous computed {int(result.get('previous_computed_balance', 0)):,}, "
+        f"actual {int(result.get('actual_balance', 0)):,}, delta {int(result.get('delta', 0)):,}."
+    )
 
 
 def format_delete_transaction(result: dict) -> str:
@@ -115,8 +226,17 @@ FORMATTERS = {
     Intent.GOAL_STATUS: format_goal_status,
     Intent.WEEKLY_REVIEW: format_weekly_summary,
     Intent.PERIOD_SUMMARY: format_period_summary,
+    Intent.COMPARE_SUMMARY: format_compare_summary,
+    Intent.ACCOUNT_BALANCES: format_account_balances,
+    Intent.SPENDING_ANOMALIES: format_spending_anomalies,
+    Intent.CASHFLOW_FORECAST: format_cashflow_forecast,
     Intent.CREATE_GOAL: format_create_goal,
+    Intent.CREATE_ACCOUNT: format_create_account,
+    Intent.LIST_ACCOUNTS: format_list_accounts,
+    Intent.RECONCILE_ACCOUNT: format_reconcile_account,
     Intent.UPDATE_SETTINGS: format_update_settings,
+    Intent.UPDATE_OWNER_PROFILE: format_update_owner_profile,
+    Intent.CORRECTION: format_update_transaction,
     Intent.DELETE_TRANSACTION: format_delete_transaction,
     Intent.DELETE_GOAL: format_delete_goal,
 }

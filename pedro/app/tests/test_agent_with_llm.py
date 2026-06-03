@@ -25,9 +25,11 @@ from pedro.app.agent.tool_router import ToolRouter
 from pedro.app.agent.tools import build_default_registry
 from pedro.app.appwrite.ids import COLLECTION_CATEGORIES
 from pedro.app.appwrite.repositories import (
+    AccountsRepository,
     BudgetsRepository,
     CategoriesRepository,
     ConversationEventsRepository,
+    CorrectionRulesRepository,
     GoalsRepository,
     MemoriesRepository,
     OwnerProfileRepository,
@@ -35,9 +37,11 @@ from pedro.app.appwrite.repositories import (
     TransactionsRepository,
 )
 from pedro.app.finance.budgets import BudgetsService
+from pedro.app.finance.accounts import AccountsService
 from pedro.app.finance.categories import CategoriesService
+from pedro.app.finance.correction_rules import CorrectionRulesService
 from pedro.app.finance.goals import GoalsService
-from pedro.app.finance.reports import period_summary, weekly_summary
+from pedro.app.finance.reports import compare_periods, period_summary, spending_anomalies, weekly_summary
 from pedro.app.finance.schemas import BudgetCreate
 from pedro.app.finance.transactions import TransactionsService
 from pedro.app.tests.stubs import StubDatabases
@@ -71,8 +75,63 @@ class _ReportProxy:
     async def weekly_summary(self) -> dict:
         return await weekly_summary(self._tx, self._b, self._g)
 
-    async def period_summary(self, *, period: str) -> dict:
-        return await period_summary(self._tx, self._b, self._g, period=period)
+    async def period_summary(
+        self,
+        *,
+        period: str | None = None,
+        days: int | None = None,
+        start_date=None,
+        end_date=None,
+        today=None,
+    ) -> dict:
+        return await period_summary(
+            self._tx,
+            self._b,
+            self._g,
+            period=period,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            today=today,
+        )
+
+    async def compare_periods(
+        self,
+        *,
+        period: str | None = None,
+        days: int | None = None,
+        start_date=None,
+        end_date=None,
+        today=None,
+    ) -> dict:
+        return await compare_periods(
+            self._tx,
+            self._b,
+            self._g,
+            period=period,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            today=today,
+        )
+
+    async def spending_anomalies(
+        self,
+        *,
+        days: int = 7,
+        lookback_days: int = 30,
+        min_amount: int = 10000,
+        today=None,
+    ) -> dict:
+        return await spending_anomalies(
+            self._tx,
+            self._b,
+            self._g,
+            days=days,
+            lookback_days=lookback_days,
+            min_amount=min_amount,
+            today=today,
+        )
 
 
 def _router_pick(tool: str, args: dict | None = None, *, reason: str = "test") -> str:
@@ -90,14 +149,24 @@ def _build_orchestrator(
     _seed(db)
     cats = CategoriesService(CategoriesRepository(db, "pedro_prod"))
     tx_repo = TransactionsRepository(db, "pedro_prod")
+    account_repo = AccountsRepository(db, "pedro_prod")
     budget_repo = BudgetsRepository(db, "pedro_prod")
+    correction_repo = CorrectionRulesRepository(db, "pedro_prod")
     goal_repo = GoalsRepository(db, "pedro_prod")
     settings_repo = SettingsRepository(db, "pedro_prod")
     owner_repo = OwnerProfileRepository(db, "pedro_prod")
     memories_repo = MemoriesRepository(db, "pedro_prod")
     events_repo = ConversationEventsRepository(db, "pedro_prod")
 
-    tx_service = TransactionsService(tx_repo, cats, "pedro_prod")
+    accounts_service = AccountsService(account_repo, tx_repo, "pedro_prod")
+    correction_rules_service = CorrectionRulesService(correction_repo)
+    tx_service = TransactionsService(
+        tx_repo,
+        cats,
+        "pedro_prod",
+        accounts_service=accounts_service,
+        correction_rules_service=correction_rules_service,
+    )
     budget_service = BudgetsService(budget_repo, tx_repo, cats, "pedro_prod")
     goal_service = GoalsService(goal_repo, "pedro_prod")
     report_service = _ReportProxy(tx_repo, budget_service, goal_service)
@@ -108,6 +177,8 @@ def _build_orchestrator(
         goals_service=goal_service,
         settings_service=settings_repo,
         report_service=report_service,
+        accounts_service=accounts_service,
+        owner_profile_repo=owner_repo,
     )
 
     context_loader = ContextLoader(
@@ -287,14 +358,24 @@ def test_llm_receives_budget_context() -> None:
     _seed(db)
     cats = CategoriesService(CategoriesRepository(db, "pedro_prod"))
     tx_repo = TransactionsRepository(db, "pedro_prod")
+    account_repo = AccountsRepository(db, "pedro_prod")
     budget_repo = BudgetsRepository(db, "pedro_prod")
+    correction_repo = CorrectionRulesRepository(db, "pedro_prod")
     goal_repo = GoalsRepository(db, "pedro_prod")
     settings_repo = SettingsRepository(db, "pedro_prod")
     owner_repo = OwnerProfileRepository(db, "pedro_prod")
     memories_repo = MemoriesRepository(db, "pedro_prod")
     events_repo = ConversationEventsRepository(db, "pedro_prod")
 
-    tx_service = TransactionsService(tx_repo, cats, "pedro_prod")
+    accounts_service = AccountsService(account_repo, tx_repo, "pedro_prod")
+    correction_rules_service = CorrectionRulesService(correction_repo)
+    tx_service = TransactionsService(
+        tx_repo,
+        cats,
+        "pedro_prod",
+        accounts_service=accounts_service,
+        correction_rules_service=correction_rules_service,
+    )
     budget_service = BudgetsService(budget_repo, tx_repo, cats, "pedro_prod")
     goal_service = GoalsService(goal_repo, "pedro_prod")
     report_service = _ReportProxy(tx_repo, budget_service, goal_service)
@@ -317,6 +398,8 @@ def test_llm_receives_budget_context() -> None:
         goals_service=goal_service,
         settings_service=settings_repo,
         report_service=report_service,
+        accounts_service=accounts_service,
+        owner_profile_repo=owner_repo,
     )
     context_loader = ContextLoader(
         owner_repo=owner_repo,
@@ -351,6 +434,28 @@ def test_llm_receives_budget_context() -> None:
     assert "June Food" in user_msg
 
 
+def test_owner_name_in_prompt_comes_from_owner_profile() -> None:
+    db = StubDatabases()
+    _seed(db)
+    owner_repo = OwnerProfileRepository(db, "pedro_prod")
+    asyncio.run(
+        owner_repo.get_or_create(
+            {
+                "telegramUserId": "owner",
+                "telegramChatId": "owner",
+                "displayName": "Kepha",
+            }
+        )
+    )
+    llm = StubLLM(scripted=[_router_no_tool(), "yo"])
+    orch, _ = _build_orchestrator(db, llm=llm)
+    asyncio.run(orch.handle("hello"))
+    reply_call = next(
+        c for c in llm.calls if c["kwargs"].get("temperature", 0.7) > 0.3
+    )
+    assert "The owner's name is Kepha." in reply_call["messages"][0]["content"]
+
+
 def test_llm_strictly_uses_provided_numbers() -> None:
     """The system prompt forbids inventing numbers."""
     sys_prompt = build_personality_system_prompt(
@@ -365,14 +470,24 @@ def test_orchestrator_runs_memory_extractor_per_turn() -> None:
     _seed(db)
     cats = CategoriesService(CategoriesRepository(db, "pedro_prod"))
     tx_repo = TransactionsRepository(db, "pedro_prod")
+    account_repo = AccountsRepository(db, "pedro_prod")
     budget_repo = BudgetsRepository(db, "pedro_prod")
+    correction_repo = CorrectionRulesRepository(db, "pedro_prod")
     goal_repo = GoalsRepository(db, "pedro_prod")
     settings_repo = SettingsRepository(db, "pedro_prod")
     owner_repo = OwnerProfileRepository(db, "pedro_prod")
     memories_repo = MemoriesRepository(db, "pedro_prod")
     events_repo = ConversationEventsRepository(db, "pedro_prod")
 
-    tx_service = TransactionsService(tx_repo, cats, "pedro_prod")
+    accounts_service = AccountsService(account_repo, tx_repo, "pedro_prod")
+    correction_rules_service = CorrectionRulesService(correction_repo)
+    tx_service = TransactionsService(
+        tx_repo,
+        cats,
+        "pedro_prod",
+        accounts_service=accounts_service,
+        correction_rules_service=correction_rules_service,
+    )
     budget_service = BudgetsService(budget_repo, tx_repo, cats, "pedro_prod")
     goal_service = GoalsService(goal_repo, "pedro_prod")
     report_service = _ReportProxy(tx_repo, budget_service, goal_service)
@@ -382,6 +497,8 @@ def test_orchestrator_runs_memory_extractor_per_turn() -> None:
         goals_service=goal_service,
         settings_service=settings_repo,
         report_service=report_service,
+        accounts_service=accounts_service,
+        owner_profile_repo=owner_repo,
     )
     context_loader = ContextLoader(
         owner_repo=owner_repo,

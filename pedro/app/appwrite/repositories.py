@@ -9,10 +9,12 @@ from appwrite.services.databases import Databases
 import pedro.app.appwrite.compat  # noqa: F401  — applies SDK parse-response patch
 
 from pedro.app.appwrite.ids import (
+    COLLECTION_ACCOUNTS,
     COLLECTION_AUDIT_LOGS,
     COLLECTION_BUDGETS,
     COLLECTION_CATEGORIES,
     COLLECTION_CONVERSATION_EVENTS,
+    COLLECTION_CORRECTION_RULES,
     COLLECTION_EXPENSES,
     COLLECTION_GOALS,
     COLLECTION_INCOME,
@@ -138,20 +140,24 @@ class _BaseRepo:
 class OwnerProfileRepository(_BaseRepo):
     collection_id = COLLECTION_OWNER_PROFILE
 
-    async def get_or_create(self, defaults: dict[str, Any]) -> dict[str, Any]:
+    async def get_by_chat_id(self, chat_id: str) -> dict[str, Any] | None:
         from appwrite.query import Query
 
+        result = await _call(
+            self._db.list_documents,
+            database_id=self._db_id,
+            collection_id=self.collection_id,
+            queries=[Query.equal("telegramChatId", chat_id)],
+        )
+        docs = _extract_docs(result)
+        return _to_dict(docs[0]) if docs else None
+
+    async def get_or_create(self, defaults: dict[str, Any]) -> dict[str, Any]:
         chat_id = defaults.get("telegramChatId")
         if chat_id:
-            result = await _call(
-                self._db.list_documents,
-                database_id=self._db_id,
-                collection_id=self.collection_id,
-                queries=[Query.equal("telegramChatId", chat_id)],
-            )
-            docs = _extract_docs(result)
-            if docs:
-                return _to_dict(docs[0])
+            existing = await self.get_by_chat_id(chat_id)
+            if existing:
+                return existing
         data = {**defaults, "createdAt": _now(), "updatedAt": _now()}
         return await self.create(data)
 
@@ -216,6 +222,16 @@ class TransactionsRepository(_BaseRepo):
             queries.insert(0, Query.equal("type", tx_type))
         return await self.list(queries=queries)
 
+    async def list_until(self, end_iso: str) -> list[dict[str, Any]]:
+        from appwrite.query import Query
+
+        return await self.list(
+            queries=[
+                Query.less_than_equal("date", end_iso),
+                Query.order_desc("date"),
+            ]
+        )
+
 
 class ExpensesRepository(_BaseRepo):
     collection_id = COLLECTION_EXPENSES
@@ -223,6 +239,61 @@ class ExpensesRepository(_BaseRepo):
 
 class IncomeRepository(_BaseRepo):
     collection_id = COLLECTION_INCOME
+
+
+class AccountsRepository(_BaseRepo):
+    collection_id = COLLECTION_ACCOUNTS
+
+    async def list_active(self) -> list[dict[str, Any]]:
+        from appwrite.query import Query
+
+        return await self.list(queries=[Query.equal("status", "active")])
+
+    async def get_default(self) -> dict[str, Any] | None:
+        from appwrite.query import Query
+
+        result = await _call(
+            self._db.list_documents,
+            database_id=self._db_id,
+            collection_id=self.collection_id,
+            queries=[Query.equal("isDefault", True), Query.limit(1)],
+        )
+        docs = _extract_docs(result)
+        return _to_dict(docs[0]) if docs else None
+
+    async def find_by_name(self, name: str) -> dict[str, Any] | None:
+        from appwrite.query import Query
+
+        result = await _call(
+            self._db.list_documents,
+            database_id=self._db_id,
+            collection_id=self.collection_id,
+            queries=[Query.equal("name", name), Query.limit(1)],
+        )
+        docs = _extract_docs(result)
+        return _to_dict(docs[0]) if docs else None
+
+
+class CorrectionRulesRepository(_BaseRepo):
+    collection_id = COLLECTION_CORRECTION_RULES
+
+    async def find_by_merchant(self, merchant: str, *, tx_type: str | None = None) -> dict[str, Any] | None:
+        from appwrite.query import Query
+
+        queries: list[Any] = [Query.equal("merchant", merchant), Query.limit(5)]
+        if tx_type is not None:
+            queries.insert(0, Query.equal("txType", tx_type))
+        result = await _call(
+            self._db.list_documents,
+            database_id=self._db_id,
+            collection_id=self.collection_id,
+            queries=queries,
+        )
+        docs = [_to_dict(d) for d in _extract_docs(result)]
+        if not docs:
+            return None
+        docs.sort(key=lambda d: int(d.get("hitCount", 0)), reverse=True)
+        return docs[0]
 
 
 class CategoriesRepository(_BaseRepo):

@@ -58,7 +58,12 @@ class ContextLoader:
     async def load(self) -> AgentContext:
         owner = None
         try:
-            owner = await self._owner_repo.get_or_create({"telegramChatId": "default"})
+            owner = await self._owner_repo.get_or_create(
+                {
+                    "telegramChatId": self._chat_id,
+                    "telegramUserId": self._chat_id,
+                }
+            )
         except Exception:
             owner = None
         settings = await self._settings_repo.get_default() or {}

@@ -9,28 +9,34 @@ os.environ.setdefault("APPWRITE_PROJECT_ID", "test-project")
 os.environ.setdefault("APPWRITE_API_KEY", "test-key")
 
 from pedro.app.appwrite.ids import (  # noqa: E402
+    COLLECTION_ACCOUNTS,
     COLLECTION_AUDIT_LOGS,
     COLLECTION_BUDGETS,
     COLLECTION_CATEGORIES,
+    COLLECTION_CORRECTION_RULES,
     COLLECTION_EXPENSES,
     COLLECTION_GOALS,
     COLLECTION_INCOME,
     COLLECTION_TRANSACTIONS,
 )
 from pedro.app.appwrite.repositories import (  # noqa: E402
+    AccountsRepository,
     BudgetsRepository,
     CategoriesRepository,
+    CorrectionRulesRepository,
     GoalsRepository,
     TransactionsRepository,
 )
+from pedro.app.finance.accounts import AccountsService  # noqa: E402
 from pedro.app.finance.budgets import BudgetsService  # noqa: E402
 from pedro.app.finance.categories import (  # noqa: E402
     CategoriesService,
     CategoryNotFoundError,
 )
+from pedro.app.finance.correction_rules import CorrectionRulesService  # noqa: E402
 from pedro.app.finance.goals import GoalsService  # noqa: E402
 from pedro.app.finance.insights import detect_spending_anomalies  # noqa: E402
-from pedro.app.finance.reports import period_summary, weekly_summary  # noqa: E402
+from pedro.app.finance.reports import cashflow_forecast, compare_periods, period_summary, spending_anomalies, weekly_summary  # noqa: E402
 from pedro.app.finance.schemas import (  # noqa: E402
     BudgetCreate,
     GoalCreate,
@@ -282,6 +288,339 @@ def test_period_summary_day_and_month() -> None:
     assert month["period"] == "month"
     assert month["transaction_count"] == 2
     assert month["total_income"] == 200000
+
+
+def test_period_summary_last_three_days_includes_balance_and_daily_breakdown() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    tx_service = TransactionsService(tx_repo, categories, "pedro_prod")
+    budgets = BudgetsService(budget_repo, tx_repo, categories, "pedro_prod")
+    goals = GoalsService(goal_repo, "pedro_prod")
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.INCOME,
+                amount=500000,
+                category="salary",
+                date=datetime(2026, 5, 31, 9, 0),
+            )
+        )
+    )
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=10000,
+                category="food",
+                date=datetime(2026, 6, 1, 12, 0),
+            )
+        )
+    )
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.INCOME,
+                amount=40000,
+                category="salary",
+                date=datetime(2026, 6, 2, 9, 0),
+            )
+        )
+    )
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=5000,
+                category="transport",
+                date=datetime(2026, 6, 3, 18, 0),
+            )
+        )
+    )
+    summary = _run(period_summary(tx_repo, budgets, goals, days=3, today=date(2026, 6, 3)))
+    assert summary["period"] == "custom"
+    assert summary["start"] == "2026-06-01"
+    assert summary["end"] == "2026-06-03"
+    assert summary["transaction_count"] == 3
+    assert summary["total_spent"] == 15000
+    assert summary["total_income"] == 40000
+    assert summary["net"] == 25000
+    assert summary["closing_balance"] == 525000
+    assert summary["daily_breakdown"] == [
+        {
+            "date": "2026-06-01",
+            "transaction_count": 1,
+            "total_spent": 10000,
+            "total_income": 0,
+            "net": -10000,
+        },
+        {
+            "date": "2026-06-02",
+            "transaction_count": 1,
+            "total_spent": 0,
+            "total_income": 40000,
+            "net": 40000,
+        },
+        {
+            "date": "2026-06-03",
+            "transaction_count": 1,
+            "total_spent": 5000,
+            "total_income": 0,
+            "net": -5000,
+        },
+    ]
+
+
+def test_transactions_find_filters_by_amount_and_category() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    repo = TransactionsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    service = TransactionsService(repo, categories, "pedro_prod")
+    _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=15000,
+                category="food",
+                date=datetime(2026, 6, 2, 12, 0),
+            )
+        )
+    )
+    _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=15000,
+                category="transport",
+                date=datetime(2026, 6, 2, 18, 0),
+            )
+        )
+    )
+    matches = _run(service.find(amount=15000, category="food", limit=5))
+    assert len(matches) == 1
+    assert matches[0]["categoryId"] == "food"
+
+
+def test_compare_periods_last_three_days() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    service = TransactionsService(tx_repo, categories, "pedro_prod")
+    budgets = BudgetsService(budget_repo, tx_repo, categories, "pedro_prod")
+    goals = GoalsService(goal_repo, "pedro_prod")
+    for dt, amount, tx_type, category in [
+        (datetime(2026, 5, 29, 12, 0), 10000, TransactionType.EXPENSE, "food"),
+        (datetime(2026, 5, 30, 12, 0), 20000, TransactionType.INCOME, "salary"),
+        (datetime(2026, 5, 31, 12, 0), 5000, TransactionType.EXPENSE, "transport"),
+        (datetime(2026, 6, 1, 12, 0), 15000, TransactionType.EXPENSE, "food"),
+        (datetime(2026, 6, 2, 12, 0), 30000, TransactionType.INCOME, "salary"),
+        (datetime(2026, 6, 3, 12, 0), 5000, TransactionType.EXPENSE, "transport"),
+    ]:
+        _run(
+            service.add(
+                TransactionCreate(
+                    type=tx_type,
+                    amount=amount,
+                    category=category,
+                    date=dt,
+                )
+            )
+        )
+    result = _run(compare_periods(tx_repo, budgets, goals, days=3, today=date(2026, 6, 3)))
+    assert result["current"]["net"] == 10000
+    assert result["previous"]["net"] == 5000
+    assert result["delta_net"] == 5000
+
+
+def test_reports_spending_anomalies_detects_jump() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    service = TransactionsService(tx_repo, categories, "pedro_prod")
+    budgets = BudgetsService(budget_repo, tx_repo, categories, "pedro_prod")
+    goals = GoalsService(goal_repo, "pedro_prod")
+    for day in range(1, 6):
+        _run(
+            service.add(
+                TransactionCreate(
+                    type=TransactionType.EXPENSE,
+                    amount=10000,
+                    category="food",
+                    date=datetime(2026, 5, day, 12, 0),
+                )
+            )
+        )
+    _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=30000,
+                category="food",
+                date=datetime(2026, 6, 3, 12, 0),
+            )
+        )
+    )
+    result = _run(spending_anomalies(tx_repo, budgets, goals, days=1, lookback_days=30, today=date(2026, 6, 3)))
+    assert len(result["items"]) == 1
+    assert result["items"][0]["baseline_amount"] == 10000
+
+
+def test_account_balances_use_opening_balance_and_transactions() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    account_repo = AccountsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    accounts = AccountsService(account_repo, tx_repo, "pedro_prod")
+    tx_service = TransactionsService(tx_repo, categories, "pedro_prod", accounts_service=accounts)
+    account = _run(
+        accounts.create(
+            name="M-Pesa",
+            account_type="mobile_money",
+            opening_balance=100000,
+            is_default=True,
+        )
+    )
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=15000,
+                account_id=account["$id"],
+                category="food",
+                date=datetime(2026, 6, 3, 12, 0),
+            )
+        )
+    )
+    balances = _run(accounts.balances())
+    assert balances["total_balance"] == 85000
+    assert balances["accounts"][0]["balance"] == 85000
+
+
+def test_account_reconcile_adjusts_opening_balance() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    account_repo = AccountsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    accounts = AccountsService(account_repo, tx_repo, "pedro_prod")
+    tx_service = TransactionsService(tx_repo, categories, "pedro_prod", accounts_service=accounts)
+    account = _run(
+        accounts.create(
+            name="Cash",
+            account_type="cash",
+            opening_balance=100000,
+            is_default=True,
+        )
+    )
+    _run(
+        tx_service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=20000,
+                account_id=account["$id"],
+                category="food",
+                date=datetime(2026, 6, 3, 12, 0),
+            )
+        )
+    )
+    result = _run(accounts.reconcile(account_id=account["$id"], actual_balance=90000))
+    assert result["delta"] == 10000
+    balances = _run(accounts.balances())
+    assert balances["accounts"][0]["balance"] == 90000
+
+
+def test_correction_rule_learns_merchant_category() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    account_repo = AccountsRepository(db, "pedro_prod")
+    rule_repo = CorrectionRulesRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    accounts = AccountsService(account_repo, tx_repo, "pedro_prod")
+    rules = CorrectionRulesService(rule_repo)
+    service = TransactionsService(
+        tx_repo,
+        categories,
+        "pedro_prod",
+        accounts_service=accounts,
+        correction_rules_service=rules,
+    )
+    tx = _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=12000,
+                category="food",
+                merchant="Bolt",
+                date=datetime(2026, 6, 3, 12, 0),
+            )
+        )
+    )
+    _run(service.update(tx["$id"], TransactionUpdate(category="transport")))
+    learned = _run(rules.match("Bolt", tx_type="expense"))
+    assert learned["categoryId"] == "transport"
+    next_tx = _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.EXPENSE,
+                amount=15000,
+                category="food",
+                merchant="Bolt",
+                date=datetime(2026, 6, 4, 12, 0),
+            )
+        )
+    )
+    assert next_tx["categoryId"] == "transport"
+
+
+def test_cashflow_forecast_projects_end_balance() -> None:
+    db = StubDatabases()
+    _seed_categories(db)
+    tx_repo = TransactionsRepository(db, "pedro_prod")
+    budget_repo = BudgetsRepository(db, "pedro_prod")
+    goal_repo = GoalsRepository(db, "pedro_prod")
+    categories = CategoriesService(CategoriesRepository(db, "pedro_prod"))
+    service = TransactionsService(tx_repo, categories, "pedro_prod")
+    budgets = BudgetsService(budget_repo, tx_repo, categories, "pedro_prod")
+    goals = GoalsService(goal_repo, "pedro_prod")
+    _run(
+        service.add(
+            TransactionCreate(
+                type=TransactionType.INCOME,
+                amount=300000,
+                category="salary",
+                date=datetime(2026, 6, 1, 9, 0),
+            )
+        )
+    )
+    for day in range(1, 6):
+        _run(
+            service.add(
+                TransactionCreate(
+                    type=TransactionType.EXPENSE,
+                    amount=10000,
+                    category="food",
+                    date=datetime(2026, 6, day, 12, 0),
+                )
+            )
+        )
+    forecast = _run(
+        cashflow_forecast(tx_repo, budgets, goals, days=10, today=date(2026, 6, 5))
+    )
+    assert forecast["start_balance"] == 250000
+    assert forecast["projected_expenses"] > 0
+    assert forecast["projected_end_balance"] < forecast["start_balance"]
 
 
 def test_budgets_get_status_math() -> None:

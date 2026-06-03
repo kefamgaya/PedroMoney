@@ -1,13 +1,15 @@
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+import re
 from typing import TYPE_CHECKING, Any
 
 from pedro.app.agent.context import AgentContext, ContextLoader, EventLogger, Memory
+from pedro.app.agent.extraction import CATEGORY_KEYWORDS, extract_transaction
 from pedro.app.agent.intents import Intent
 from pedro.app.agent.llm import LLMClient
 from pedro.app.agent.personality import style
 from pedro.app.agent.prompts import build_personality_system_prompt
-from pedro.app.agent.response import format_response
+from pedro.app.agent.response import format_find_transactions
 from pedro.app.agent.safety import (
     enforce_never_target,
     sanitize,
@@ -91,40 +93,52 @@ class Orchestrator:
         base_text: str | None = None
 
         if decision.tool_name is not None and decision.args is not None:
-            intent_label = self._intent_for_tool(decision.tool_name)
+            plan_steps = decision.steps or [{"tool": decision.tool_name, "args": decision.args}]
+            for idx, step in enumerate(plan_steps):
+                step_name = step["tool"]
+                step_args = _resolve_plan_args(step["args"], tool_results)
+                intent_label = self._intent_for_tool(step_name)
 
-            # Confirmation gate for destructive operations
-            if decision.tool_name in {"delete_transaction", "delete_goal", "delete_recurring_payment"}:
-                formatter = _TOOL_TO_FORMATTER.get(decision.tool_name)
-                self._pending_action = {
-                    "tool_name": decision.tool_name,
-                    "payload": decision.args,
-                    "intent": self._safe_intent(intent_label),
-                    "formatter": formatter,
-                }
-                return AgentResponse(
-                    text="Delete this record? Say 'yes' to confirm or 'no' to cancel, bro.",
-                    intent=self._safe_intent(intent_label),
-                    source="template",
-                )
+                # Confirmation gate for destructive operations
+                if step_name in {"delete_transaction", "delete_goal", "delete_recurring_payment"}:
+                    formatter = _TOOL_TO_FORMATTER.get(step_name)
+                    self._pending_action = {
+                        "tool_name": step_name,
+                        "payload": step_args,
+                        "intent": self._safe_intent(intent_label),
+                        "formatter": formatter,
+                    }
+                    return AgentResponse(
+                        text="Delete this record? Say 'yes' to confirm or 'no' to cancel, bro.",
+                        intent=self._safe_intent(intent_label),
+                        source="template",
+                    )
 
-            try:
-                result = await self._safe_call(decision.tool_name, decision.args)
-            except Exception as exc:
-                log.error(
-                    "tool_call_failed",
-                    tool=decision.tool_name,
-                    error=str(exc),
-                )
-                base_text = f"That tool failed, bro: {exc}"
-                intent_label = Intent.UNKNOWN.value
-            else:
-                tool_calls.append({"name": decision.tool_name, "args": decision.args})
-                tool_results.append({"name": decision.tool_name, "result": result})
+                try:
+                    result = await self._safe_call(step_name, step_args)
+                except Exception as exc:
+                    log.error(
+                        "tool_call_failed",
+                        tool=step_name,
+                        error=str(exc),
+                    )
+                    base_text = f"That tool failed, bro: {exc}"
+                    intent_label = Intent.UNKNOWN.value
+                    break
+
+                if len(plan_steps) == 1:
+                    follow_up = self._maybe_prepare_transaction_follow_up(
+                        text=normalized,
+                        tool_name=step_name,
+                        result=result,
+                    )
+                    if follow_up is not None:
+                        return follow_up
+
+                tool_calls.append({"name": step_name, "args": step_args})
+                tool_results.append({"name": step_name, "result": result})
                 tool_result_payload = result
-                base_text = self._format_tool_response(
-                    decision.tool_name, result
-                )
+                base_text = self._format_tool_response(step_name, result)
         else:
             base_text = decision.raw_reply or _bro_fallback_reply(normalized)
 
@@ -179,14 +193,24 @@ class Orchestrator:
             "list_recurring_payments": Intent.LIST_RECURRING_PAYMENTS.value,
             "mark_recurring_paid": Intent.MARK_RECURRING_PAID.value,
             "delete_recurring_payment": Intent.DELETE_RECURRING_PAYMENT.value,
+            "update_owner_profile": Intent.UPDATE_OWNER_PROFILE.value,
+            "find_transactions": Intent.CORRECTION.value,
             "create_goal": Intent.CREATE_GOAL.value,
             "update_goal_progress": Intent.UPDATE_GOAL_PROGRESS.value,
+            "update_transaction": Intent.CORRECTION.value,
             "delete_goal": Intent.DELETE_GOAL.value,
             "get_goal_status": Intent.GOAL_STATUS.value,
             "delete_transaction": Intent.DELETE_TRANSACTION.value,
             "get_budget_status": Intent.ASK_BUDGET.value,
             "get_weekly_summary": Intent.WEEKLY_REVIEW.value,
             "get_period_summary": Intent.PERIOD_SUMMARY.value,
+            "compare_period_summary": Intent.COMPARE_SUMMARY.value,
+            "get_spending_anomalies": Intent.SPENDING_ANOMALIES.value,
+            "get_cashflow_forecast": Intent.CASHFLOW_FORECAST.value,
+            "create_account": Intent.CREATE_ACCOUNT.value,
+            "list_accounts": Intent.LIST_ACCOUNTS.value,
+            "get_account_balances": Intent.ACCOUNT_BALANCES.value,
+            "reconcile_account": Intent.RECONCILE_ACCOUNT.value,
             "update_settings": Intent.UPDATE_SETTINGS.value,
             "remember_fact": Intent.STORE_MEMORY.value,
         }
@@ -263,6 +287,16 @@ class Orchestrator:
                     for s in context.active_goals
                 )
                 user_content += "\n\nActive goals:\n" + bullets
+            if context.owner:
+                owner_lines = []
+                if context.owner.get("displayName"):
+                    owner_lines.append(f"displayName={context.owner.get('displayName')}")
+                if context.owner.get("defaultCurrency"):
+                    owner_lines.append(f"defaultCurrency={context.owner.get('defaultCurrency')}")
+                if context.owner.get("timezone"):
+                    owner_lines.append(f"timezone={context.owner.get('timezone')}")
+                if owner_lines:
+                    user_content += "\n\nPinned owner profile:\n- " + "\n- ".join(owner_lines)
             messages = [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_content},
@@ -359,6 +393,55 @@ class Orchestrator:
     async def _consume_pending_action(self, text: str) -> AgentResponse | None:
         if self._pending_action is None:
             return None
+        mode = self._pending_action.get("mode")
+        if mode == "pick_transaction":
+            if _is_confirm_no(text):
+                self._pending_action = None
+                return AgentResponse(
+                    text="Cool, I canceled that, bro.",
+                    intent=Intent.UNKNOWN,
+                    source="template",
+                )
+            choice = _select_transaction_candidate(text, self._pending_action.get("candidates", []))
+            if choice is None:
+                return AgentResponse(
+                    text="Reply with the match number or the transaction id, bro.",
+                    intent=self._pending_action.get("intent", Intent.UNKNOWN),
+                    source="template",
+                )
+            pending = self._pending_action
+            self._pending_action = None
+            next_tool = pending.get("next_tool")
+            if next_tool == "delete_transaction":
+                self._pending_action = {
+                    "tool_name": "delete_transaction",
+                    "payload": {"document_id": choice["$id"]},
+                    "intent": Intent.DELETE_TRANSACTION,
+                    "formatter": "delete_transaction",
+                }
+                return AgentResponse(
+                    text=_confirm_delete_transaction(choice),
+                    intent=Intent.DELETE_TRANSACTION,
+                    source="template",
+                )
+            if next_tool == "update_transaction":
+                update_payload = {"document_id": choice["$id"], **pending.get("update_payload", {})}
+                self._pending_action = {
+                    "tool_name": "update_transaction",
+                    "payload": update_payload,
+                    "intent": Intent.CORRECTION,
+                    "formatter": "update_transaction",
+                }
+                return AgentResponse(
+                    text=_confirm_update_transaction(choice, pending.get("update_payload", {})),
+                    intent=Intent.CORRECTION,
+                    source="template",
+                )
+            return AgentResponse(
+                text=_describe_transaction(choice),
+                intent=pending.get("intent", Intent.UNKNOWN),
+                source="template",
+            )
         if _is_confirm_no(text):
             self._pending_action = None
             return AgentResponse(
@@ -390,11 +473,200 @@ class Orchestrator:
             source="template",
         )
 
+    def _maybe_prepare_transaction_follow_up(
+        self,
+        *,
+        text: str,
+        tool_name: str,
+        result: dict,
+    ) -> AgentResponse | None:
+        if tool_name != "find_transactions":
+            return None
+        items = result.get("items", []) if isinstance(result, dict) else []
+        if not items:
+            return None
+        next_tool = _infer_transaction_follow_up_tool(text)
+        if next_tool is None:
+            return None
+        if next_tool == "update_transaction":
+            update_payload = _extract_transaction_update_payload(text)
+            if not update_payload:
+                return None
+        else:
+            update_payload = None
+        if len(items) == 1:
+            item = items[0]
+            if next_tool == "delete_transaction":
+                self._pending_action = {
+                    "tool_name": "delete_transaction",
+                    "payload": {"document_id": item["$id"]},
+                    "intent": Intent.DELETE_TRANSACTION,
+                    "formatter": "delete_transaction",
+                }
+                return AgentResponse(
+                    text=_confirm_delete_transaction(item),
+                    intent=Intent.DELETE_TRANSACTION,
+                    source="template",
+                )
+            self._pending_action = {
+                "tool_name": "update_transaction",
+                "payload": {"document_id": item["$id"], **(update_payload or {})},
+                "intent": Intent.CORRECTION,
+                "formatter": "update_transaction",
+            }
+            return AgentResponse(
+                text=_confirm_update_transaction(item, update_payload or {}),
+                intent=Intent.CORRECTION,
+                source="template",
+            )
+        self._pending_action = {
+            "mode": "pick_transaction",
+            "next_tool": next_tool,
+            "candidates": items[:5],
+            "intent": Intent.DELETE_TRANSACTION if next_tool == "delete_transaction" else Intent.CORRECTION,
+            "update_payload": update_payload,
+        }
+        return AgentResponse(
+            text=_candidate_selection_prompt(items[:5], next_tool),
+            intent=self._pending_action["intent"],
+            source="template",
+        )
+
 
 def _format_delete_recurring_payment(result: dict | None) -> str:
     if not result:
         return "Done."
     return f"Deleted recurring payment: {result.get('name', '')}."
+
+
+def _candidate_selection_prompt(items: list[dict], next_tool: str) -> str:
+    action = "delete" if next_tool == "delete_transaction" else "update"
+    lines = [f"I found a few matches. Reply with the number of the transaction to {action}, bro:"]
+    for idx, item in enumerate(items, start=1):
+        lines.append(f"{idx}. {_describe_transaction(item)}")
+    return "\n".join(lines)
+
+
+def _describe_transaction(item: dict) -> str:
+    amount = int(item.get("amount", 0))
+    currency = item.get("currency", "TZS")
+    category = item.get("categoryId", "unknown")
+    merchant = item.get("merchant") or ""
+    date_text = str(item.get("date", ""))[:10]
+    merchant_text = f" at {merchant}" if merchant else ""
+    return f"{item.get('$id')}: {amount:,} {currency} on {category}{merchant_text} ({date_text})"
+
+
+def _confirm_delete_transaction(item: dict) -> str:
+    return f"Delete {_describe_transaction(item)}? Say 'yes' to confirm or 'no' to cancel, bro."
+
+
+def _confirm_update_transaction(item: dict, payload: dict[str, Any]) -> str:
+    changes = []
+    if payload.get("amount") is not None:
+        changes.append(f"amount {int(payload['amount']):,}")
+    if payload.get("category"):
+        changes.append(f"category {payload['category']}")
+    if payload.get("type"):
+        changes.append(f"type {payload['type']}")
+    if payload.get("merchant"):
+        changes.append(f"merchant {payload['merchant']}")
+    if payload.get("date"):
+        changes.append(f"date {str(payload['date'])[:10]}")
+    change_text = ", ".join(changes) or "those changes"
+    return f"Update {_describe_transaction(item)} to {change_text}? Say 'yes' to confirm or 'no' to cancel, bro."
+
+
+def _infer_transaction_follow_up_tool(text: str) -> str | None:
+    lowered = text.lower()
+    if any(token in lowered for token in ("delete", "remove", "erase", "undo that expense")):
+        return "delete_transaction"
+    if any(token in lowered for token in ("actually", "correction", "fix", "change", "should be", "it was")):
+        return "update_transaction"
+    return None
+
+
+def _extract_transaction_update_payload(text: str) -> dict[str, Any]:
+    lowered = text.lower()
+    extracted = extract_transaction(
+        text,
+        known_categories=list(CATEGORY_KEYWORDS.keys()),
+        today=date.today(),
+    )
+    payload: dict[str, Any] = {}
+    amount_match = re.search(r"(\d+(?:\.\d+)?)\s*([kKmMbB]?)\b", text)
+    if amount_match is not None:
+        payload["amount"] = extracted.amount
+    if extracted.category not in {"other_expense", "other_income"}:
+        payload["category"] = extracted.category
+    if any(token in lowered for token in ("income", "got paid", "salary", "refund", "bonus")):
+        payload["type"] = "income"
+    elif any(token in lowered for token in ("expense", "spent", "paid", "bought")):
+        payload["type"] = "expense"
+    if extracted.merchant:
+        payload["merchant"] = extracted.merchant
+    if any(token in lowered for token in ("today", "yesterday", "tomorrow")):
+        payload["date"] = extracted.date.isoformat()
+    return payload
+
+
+def _select_transaction_candidate(text: str, candidates: list[dict]) -> dict | None:
+    lowered = text.strip().lower()
+    if lowered.isdigit():
+        idx = int(lowered) - 1
+        if 0 <= idx < len(candidates):
+            return candidates[idx]
+    for item in candidates:
+        if lowered == str(item.get("$id", "")).lower():
+            return item
+    return None
+
+
+def _resolve_plan_args(value: Any, prior_results: list[dict]) -> Any:
+    if isinstance(value, str) and value.startswith("$step"):
+        return _resolve_plan_ref(value, prior_results)
+    if isinstance(value, str) and value.startswith("$last"):
+        return _resolve_plan_ref(value, prior_results)
+    if isinstance(value, dict):
+        return {k: _resolve_plan_args(v, prior_results) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_plan_args(v, prior_results) for v in value]
+    return value
+
+
+def _resolve_plan_ref(ref: str, prior_results: list[dict]) -> Any:
+    target: Any
+    path: list[str]
+    if ref.startswith("$last"):
+        if not prior_results:
+            return ref
+        target = prior_results[-1].get("result")
+        path = [p for p in ref.split(".")[1:] if p]
+    else:
+        first, *rest = ref.split(".")
+        try:
+            idx = int(first.replace("$step", ""))
+        except ValueError:
+            return ref
+        if idx < 0 or idx >= len(prior_results):
+            return ref
+        target = prior_results[idx].get("result")
+        path = [p for p in rest if p]
+    current = target
+    for part in path:
+        if isinstance(current, list):
+            try:
+                current = current[int(part)]
+            except Exception:
+                return ref
+            continue
+        if isinstance(current, dict):
+            if part in current:
+                current = current[part]
+                continue
+            return ref
+        return ref
+    return current
 
 
 def _format_default(result: dict | None) -> str:
@@ -448,8 +720,18 @@ _FORMATTERS_BY_NAME: dict[str, Any] = {
     "goal_status": FORMATTERS[Intent.GOAL_STATUS],
     "weekly_review": FORMATTERS[Intent.WEEKLY_REVIEW],
     "period_summary": FORMATTERS[Intent.PERIOD_SUMMARY],
+    "compare_summary": FORMATTERS[Intent.COMPARE_SUMMARY],
+    "spending_anomalies": FORMATTERS[Intent.SPENDING_ANOMALIES],
+    "cashflow_forecast": FORMATTERS[Intent.CASHFLOW_FORECAST],
     "create_goal": FORMATTERS[Intent.CREATE_GOAL],
+    "create_account": FORMATTERS[Intent.CREATE_ACCOUNT],
+    "list_accounts": FORMATTERS[Intent.LIST_ACCOUNTS],
+    "account_balances": FORMATTERS[Intent.ACCOUNT_BALANCES],
+    "reconcile_account": FORMATTERS[Intent.RECONCILE_ACCOUNT],
     "update_settings": FORMATTERS[Intent.UPDATE_SETTINGS],
+    "update_owner_profile": FORMATTERS[Intent.UPDATE_OWNER_PROFILE],
+    "find_transactions": format_find_transactions,
+    "update_transaction": FORMATTERS[Intent.CORRECTION],
     "delete_transaction": FORMATTERS[Intent.DELETE_TRANSACTION],
     "delete_goal": FORMATTERS[Intent.DELETE_GOAL],
     "delete_recurring_payment": _format_delete_recurring_payment,
@@ -461,8 +743,18 @@ _TOOL_TO_FORMATTER: dict[str, str] = {
     "get_goal_status": "goal_status",
     "get_weekly_summary": "weekly_review",
     "get_period_summary": "period_summary",
+    "compare_period_summary": "compare_summary",
+    "get_spending_anomalies": "spending_anomalies",
+    "get_cashflow_forecast": "cashflow_forecast",
     "create_goal": "create_goal",
+    "create_account": "create_account",
+    "list_accounts": "list_accounts",
+    "get_account_balances": "account_balances",
+    "reconcile_account": "reconcile_account",
     "update_settings": "update_settings",
+    "update_owner_profile": "update_owner_profile",
+    "find_transactions": "find_transactions",
+    "update_transaction": "update_transaction",
     "delete_transaction": "delete_transaction",
     "delete_goal": "delete_goal",
     "delete_recurring_payment": "delete_recurring_payment",

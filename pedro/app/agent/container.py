@@ -20,9 +20,11 @@ from pedro.app.agent.tool_router import ToolRouter
 from pedro.app.agent.tools import build_default_registry
 from pedro.app.appwrite.client import get_databases
 from pedro.app.appwrite.repositories import (
+    AccountsRepository,
     BudgetsRepository,
     CategoriesRepository,
     ConversationEventsRepository,
+    CorrectionRulesRepository,
     GoalsRepository,
     MemoriesRepository,
     OwnerProfileRepository,
@@ -33,7 +35,9 @@ from pedro.app.appwrite.repositories import (
 )
 from pedro.app.config import get_settings
 from pedro.app.finance.budgets import BudgetsService
+from pedro.app.finance.accounts import AccountsService
 from pedro.app.finance.categories import CategoriesService
+from pedro.app.finance.correction_rules import CorrectionRulesService
 from pedro.app.finance.goals import GoalsService
 from pedro.app.finance.reports import weekly_summary
 from pedro.app.finance.recurring_payments import RecurringPaymentsService
@@ -55,10 +59,85 @@ class _WeeklyReportProxy:
     async def weekly_summary(self) -> dict:
         return await weekly_summary(self._tx, self._b, self._g)
 
-    async def period_summary(self, *, period: str) -> dict:
+    async def period_summary(
+        self,
+        *,
+        period: str | None = None,
+        days: int | None = None,
+        start_date=None,
+        end_date=None,
+        today=None,
+    ) -> dict:
         from pedro.app.finance.reports import period_summary
 
-        return await period_summary(self._tx, self._b, self._g, period=period)
+        return await period_summary(
+            self._tx,
+            self._b,
+            self._g,
+            period=period,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            today=today,
+        )
+
+    async def compare_periods(
+        self,
+        *,
+        period: str | None = None,
+        days: int | None = None,
+        start_date=None,
+        end_date=None,
+        today=None,
+    ) -> dict:
+        from pedro.app.finance.reports import compare_periods
+
+        return await compare_periods(
+            self._tx,
+            self._b,
+            self._g,
+            period=period,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            today=today,
+        )
+
+    async def spending_anomalies(
+        self,
+        *,
+        days: int = 7,
+        lookback_days: int = 30,
+        min_amount: int = 10000,
+        today=None,
+    ) -> dict:
+        from pedro.app.finance.reports import spending_anomalies
+
+        return await spending_anomalies(
+            self._tx,
+            self._b,
+            self._g,
+            days=days,
+            lookback_days=lookback_days,
+            min_amount=min_amount,
+            today=today,
+        )
+
+    async def cashflow_forecast(
+        self,
+        *,
+        days: int = 30,
+        today=None,
+    ) -> dict:
+        from pedro.app.finance.reports import cashflow_forecast
+
+        return await cashflow_forecast(
+            self._tx,
+            self._b,
+            self._g,
+            days=days,
+            today=today,
+        )
 
 
 _orchestrator: Orchestrator | None = None
@@ -133,13 +212,23 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
     tx_repo = TransactionsRepository(db, db_id)
     budget_repo = BudgetsRepository(db, db_id)
     goal_repo = GoalsRepository(db, db_id)
+    account_repo = AccountsRepository(db, db_id)
+    correction_repo = CorrectionRulesRepository(db, db_id)
     rp_repo = RecurringPaymentsRepository(db, db_id)
     settings_repo = SettingsRepository(db, db_id)
     owner_repo = OwnerProfileRepository(db, db_id)
     memories_repo = MemoriesRepository(db, db_id)
     events_repo = ConversationEventsRepository(db, db_id)
 
-    tx_service = TransactionsService(tx_repo, cats, db_id)
+    accounts_service = AccountsService(account_repo, tx_repo, db_id)
+    correction_rules_service = CorrectionRulesService(correction_repo)
+    tx_service = TransactionsService(
+        tx_repo,
+        cats,
+        db_id,
+        accounts_service=accounts_service,
+        correction_rules_service=correction_rules_service,
+    )
     budget_service = BudgetsService(budget_repo, tx_repo, cats, db_id)
     goal_service = GoalsService(goal_repo, db_id)
     rp_service = RecurringPaymentsService(rp_repo, tx_repo, cats, db_id)
@@ -151,6 +240,9 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
         goals_service=goal_service,
         settings_service=settings_repo,
         report_service=report_service,
+        accounts_service=accounts_service,
+        owner_profile_repo=owner_repo,
+        owner_chat_id=chat_id,
         recurring_payments_service=rp_service,
     )
 

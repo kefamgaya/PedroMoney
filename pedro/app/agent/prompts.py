@@ -127,6 +127,7 @@ Intent guide:
 - create_goal: user wants to create a new savings goal with a target.
 - delete_transaction: user wants to delete a past transaction.
 - delete_goal: user wants to delete a goal.
+- update_owner_profile: user is telling you their name or how to address them.
 - update_settings: user wants to change tone, roast level, or proactive preferences.
 - weekly_review: user wants a weekly summary.
 - period_summary: user wants a day/week/month transaction summary.

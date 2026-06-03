@@ -53,15 +53,19 @@ async def build_live_data_summary(
     from pedro.app.appwrite.repositories import _extract_docs
 
     snapshot_targets: list[str] = [
+        "owner_profile",
+        "accounts",
         "categories",
+        "transactions",
         "recurring_payments",
         "goals",
         "budgets",
     ]
     chunks: list[str] = []
     for cid in snapshot_targets:
+        collection_limit = 20 if cid == "transactions" else max_per_collection
         try:
-            result = await _safe_list(databases, database_id, cid, max_per_collection)
+            result = await _safe_list(databases, database_id, cid, collection_limit)
         except Exception as exc:
             log.warning("schema_snapshot_failed", collection=cid, error=str(exc))
             continue
@@ -69,7 +73,7 @@ async def build_live_data_summary(
         if not docs:
             continue
         chunks.append(f"{cid} ({len(docs)} rows):")
-        for doc in docs[:max_per_collection]:
+        for doc in docs[:collection_limit]:
             summary = _summarize_doc(cid, doc)
             if summary:
                 chunks.append(f"  - {summary}")
@@ -79,16 +83,35 @@ async def build_live_data_summary(
 async def _safe_list(databases: Any, database_id: str, collection_id: str, limit: int):
     from appwrite.query import Query
 
+    queries = [Query.limit(limit)]
+    if collection_id == "transactions":
+        queries.insert(0, Query.order_desc("date"))
     return await databases.list_documents(
         database_id=database_id,
         collection_id=collection_id,
-        queries=[Query.limit(limit)],
+        queries=queries,
     )
 
 
 def _summarize_doc(collection_id: str, doc: dict[str, Any]) -> str:
+    if collection_id == "owner_profile":
+        return (
+            f"display_name={doc.get('displayName')!r} currency={doc.get('defaultCurrency')} "
+            f"timezone={doc.get('timezone')}"
+        )
+    if collection_id == "accounts":
+        return (
+            f"id={doc.get('$id')} name={doc.get('name')!r} type={doc.get('type')} "
+            f"opening_balance={doc.get('openingBalance')} default={doc.get('isDefault')}"
+        )
     if collection_id == "categories":
         return f"slug={doc.get('slug')} label={doc.get('label')} kind={doc.get('kind')}"
+    if collection_id == "transactions":
+        return (
+            f"id={doc.get('$id')} type={doc.get('type')} amount={doc.get('amount')} "
+            f"{doc.get('currency')} category={doc.get('categoryId')} "
+            f"merchant={doc.get('merchant')!r} date={str(doc.get('date', ''))[:10]}"
+        )
     if collection_id == "recurring_payments":
         return (
             f"name={doc.get('name')!r} type={doc.get('type')} "

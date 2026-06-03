@@ -38,6 +38,7 @@ def _to_doc(payload: RecurringPaymentCreate) -> dict[str, Any]:
         "type": payload.type.value,
         "amount": payload.amount,
         "currency": payload.currency,
+        "accountId": payload.account_id or "",
         "categoryId": payload.category,
         "merchant": payload.merchant or "",
         "billingCycle": payload.billing_cycle.value,
@@ -121,6 +122,8 @@ class RecurringPaymentsService:
             changes["name"] = payload.name
         if payload.amount is not None and payload.amount != existing.get("amount"):
             changes["amount"] = payload.amount
+        if payload.account_id is not None and payload.account_id != existing.get("accountId"):
+            changes["accountId"] = payload.account_id
         if payload.category is not None and payload.category != existing.get("categoryId"):
             await self._categories.resolve(payload.category)
             changes["categoryId"] = payload.category
@@ -207,6 +210,7 @@ class RecurringPaymentsService:
                     type=TransactionType(existing.get("type", "expense")),
                     amount=int(existing.get("amount", 0)),
                     currency=existing.get("currency", "TZS"),
+                    account_id=existing.get("accountId") or None,
                     category=existing.get("categoryId", "other_expense"),
                     merchant=existing.get("merchant") or None,
                     date=datetime.combine(paid, datetime.min.time()),

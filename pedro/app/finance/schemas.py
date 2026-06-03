@@ -47,6 +47,8 @@ class TransactionCreate(BaseModel):
     type: TransactionType
     amount: int
     currency: str = Field(default="TZS", min_length=1, max_length=8)
+    account_id: str | None = Field(default=None, min_length=1, max_length=64)
+    destination_account_id: str | None = Field(default=None, min_length=1, max_length=64)
     category: str = Field(min_length=1, max_length=64)
     merchant: str | None = Field(default=None, max_length=128)
     date: datetime
@@ -77,6 +79,8 @@ class TransactionUpdate(BaseModel):
 
     type: TransactionType | None = None
     amount: int | None = None
+    account_id: str | None = None
+    destination_account_id: str | None = None
     category: str | None = None
     merchant: str | None = None
     date: datetime | None = None
@@ -167,6 +171,7 @@ class RecurringPaymentCreate(BaseModel):
     type: TransactionType
     amount: int
     currency: str = Field(default="TZS", min_length=1, max_length=8)
+    account_id: str | None = Field(default=None, min_length=1, max_length=64)
     category: str = Field(min_length=1, max_length=64)
     merchant: str | None = Field(default=None, max_length=128)
     billing_cycle: RecurringPaymentFrequency = RecurringPaymentFrequency.MONTHLY
@@ -197,6 +202,7 @@ class RecurringPaymentUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=128)
     amount: int | None = Field(default=None, gt=0)
+    account_id: str | None = Field(default=None, min_length=1, max_length=64)
     category: str | None = Field(default=None, min_length=1, max_length=64)
     merchant: str | None = Field(default=None, max_length=128)
     billing_cycle: RecurringPaymentFrequency | None = None
