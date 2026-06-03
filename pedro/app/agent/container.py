@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from pedro.app.agent.context import ContextLoader, EventLogger, Memory
 from pedro.app.agent.embedding import EmbeddingClient
-from pedro.app.agent.intent_classifier import IntentClassifier
 from pedro.app.agent.llm import LLMClient
 from pedro.app.agent.memory_extractor import MemoryExtractor
 from pedro.app.agent.memory_store import InMemoryMemoryStore, MemoryStore, QdrantMemoryStore
 from pedro.app.agent.orchestrator import Orchestrator
 from pedro.app.agent.qdrant_client import build_qdrant_client, normalize_qdrant_url
+from pedro.app.agent.tool_router import ToolRouter
 from pedro.app.agent.tools import build_default_registry
 from pedro.app.appwrite.client import get_databases
 from pedro.app.appwrite.repositories import (
@@ -26,6 +26,7 @@ from pedro.app.appwrite.repositories import (
     GoalsRepository,
     MemoriesRepository,
     OwnerProfileRepository,
+    RecurringPaymentsRepository,
     ScheduledMessagesRepository,
     SettingsRepository,
     TransactionsRepository,
@@ -35,6 +36,7 @@ from pedro.app.finance.budgets import BudgetsService
 from pedro.app.finance.categories import CategoriesService
 from pedro.app.finance.goals import GoalsService
 from pedro.app.finance.reports import weekly_summary
+from pedro.app.finance.recurring_payments import RecurringPaymentsService
 from pedro.app.finance.transactions import TransactionsService
 from pedro.app.logging_config import get_logger
 
@@ -131,6 +133,7 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
     tx_repo = TransactionsRepository(db, db_id)
     budget_repo = BudgetsRepository(db, db_id)
     goal_repo = GoalsRepository(db, db_id)
+    rp_repo = RecurringPaymentsRepository(db, db_id)
     settings_repo = SettingsRepository(db, db_id)
     owner_repo = OwnerProfileRepository(db, db_id)
     memories_repo = MemoriesRepository(db, db_id)
@@ -139,6 +142,7 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
     tx_service = TransactionsService(tx_repo, cats, db_id)
     budget_service = BudgetsService(budget_repo, tx_repo, cats, db_id)
     goal_service = GoalsService(goal_repo, db_id)
+    rp_service = RecurringPaymentsService(rp_repo, tx_repo, cats, db_id)
     report_service = _WeeklyReportProxy(tx_repo, budget_service, goal_service)
 
     registry = build_default_registry(
@@ -147,6 +151,7 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
         goals_service=goal_service,
         settings_service=settings_repo,
         report_service=report_service,
+        recurring_payments_service=rp_service,
     )
 
     if llm is None:
@@ -167,14 +172,19 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
         chat_id=chat_id,
     )
 
+    async def _live_data() -> str:
+        from pedro.app.agent.schema_provider import build_live_data_summary
+
+        return await build_live_data_summary(db, db_id)
+
+    router = ToolRouter(llm, registry, live_data_provider=_live_data)
+
     return Orchestrator(
         context_loader=context_loader,
-        classifier=IntentClassifier(),
         tools=registry,
         memory=memory,
         event_logger=event_logger,
-        transactions_service=tx_service,
-        goals_service=goal_service,
+        router=router,
         llm=llm,
         memory_extractor=extractor,
     )
@@ -239,11 +249,13 @@ def build_scheduler_engine(
     tx_repo = TransactionsRepository(db, db_id)
     budget_repo = BudgetsRepository(db, db_id)
     goal_repo = GoalsRepository(db, db_id)
+    rp_repo = RecurringPaymentsRepository(db, db_id)
     owner_repo = OwnerProfileRepository(db, db_id)
     memories_repo = MemoriesRepository(db, db_id)
     events_repo = ConversationEventsRepository(db, db_id)
     budget_service = BudgetsService(budget_repo, tx_repo, cats, db_id)
     goal_service = GoalsService(goal_repo, db_id)
+    rp_service = RecurringPaymentsService(rp_repo, tx_repo, cats, db_id)
 
     plan_runner = ProactivePlanRunner(
         scheduled_repo=repo,

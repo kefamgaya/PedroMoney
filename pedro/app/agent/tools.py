@@ -73,6 +73,48 @@ class DeleteGoalInput(BaseModel):
     goal_id: str = Field(min_length=1, max_length=128)
 
 
+class AddRecurringPaymentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    type: str = Field(pattern="^(expense|income)$")
+    amount: int = Field(gt=0)
+    currency: str = Field(default="TZS", min_length=1, max_length=8)
+    category: str = Field(min_length=1, max_length=64)
+    merchant: str | None = Field(default=None, max_length=128)
+    billing_cycle: str = Field(
+        default="monthly",
+        pattern="^(daily|weekly|biweekly|monthly|quarterly|yearly)$",
+    )
+    interval_count: int = Field(default=1, ge=1, le=365)
+    start_date: datetime
+    next_due_date: datetime | None = None
+    auto_create_transaction: bool = True
+    notes: str | None = Field(default=None, max_length=1024)
+
+
+class ListRecurringPaymentsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str | None = Field(default="active", pattern="^(active|paused|cancelled)$")
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class MarkRecurringPaidInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=128)
+    paid_date: datetime | None = None
+    create_transaction: bool = True
+    notes: str | None = Field(default=None, max_length=1024)
+
+
+class DeleteRecurringPaymentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=128)
+
+
 @dataclass
 class Tool:
     name: str
@@ -116,6 +158,7 @@ def build_default_registry(
     goals_service,
     settings_service,
     report_service,
+    recurring_payments_service=None,
 ) -> ToolRegistry:
     registry = ToolRegistry()
 
@@ -191,6 +234,55 @@ def build_default_registry(
     async def delete_goal(payload: DeleteGoalInput) -> dict:
         return await goals_service.delete(payload.goal_id)
 
+    async def add_recurring_payment(payload: AddRecurringPaymentInput) -> dict:
+        from pedro.app.finance.schemas import (
+            RecurringPaymentCreate,
+            RecurringPaymentFrequency,
+            TransactionType,
+        )
+
+        if recurring_payments_service is None:
+            raise RuntimeError("recurring_payments_service not wired")
+        return await recurring_payments_service.create(
+            RecurringPaymentCreate(
+                name=payload.name,
+                type=TransactionType(payload.type),
+                amount=payload.amount,
+                currency=payload.currency,
+                category=payload.category,
+                merchant=payload.merchant,
+                billing_cycle=RecurringPaymentFrequency(payload.billing_cycle),
+                interval_count=payload.interval_count,
+                start_date=payload.start_date.date(),
+                next_due_date=payload.next_due_date.date() if payload.next_due_date else None,
+                auto_create_transaction=payload.auto_create_transaction,
+                notes=payload.notes,
+            )
+        )
+
+    async def list_recurring_payments(payload: ListRecurringPaymentsInput) -> dict:
+        if recurring_payments_service is None:
+            raise RuntimeError("recurring_payments_service not wired")
+        items = await recurring_payments_service.list(
+            status=payload.status, limit=payload.limit
+        )
+        return {"items": items}
+
+    async def mark_recurring_paid(payload: MarkRecurringPaidInput) -> dict:
+        if recurring_payments_service is None:
+            raise RuntimeError("recurring_payments_service not wired")
+        return await recurring_payments_service.mark_paid(
+            payload.document_id,
+            paid_date=payload.paid_date.date() if payload.paid_date else None,
+            create_transaction=payload.create_transaction,
+            notes=payload.notes,
+        )
+
+    async def delete_recurring_payment(payload: DeleteRecurringPaymentInput) -> dict:
+        if recurring_payments_service is None:
+            raise RuntimeError("recurring_payments_service not wired")
+        return await recurring_payments_service.delete(payload.document_id)
+
     registry.register(
         Tool(
             name="add_transaction",
@@ -261,6 +353,38 @@ def build_default_registry(
             description="Delete one goal by document id.",
             input_model=DeleteGoalInput,
             handler=delete_goal,
+        )
+    )
+    registry.register(
+        Tool(
+            name="add_recurring_payment",
+            description="Create a recurring payment (rent, salary, subscription, etc.). Use when the user describes a money event that repeats on a schedule.",
+            input_model=AddRecurringPaymentInput,
+            handler=add_recurring_payment,
+        )
+    )
+    registry.register(
+        Tool(
+            name="list_recurring_payments",
+            description="List recurring payments. Use when the user asks what bills/subscriptions/income are scheduled.",
+            input_model=ListRecurringPaymentsInput,
+            handler=list_recurring_payments,
+        )
+    )
+    registry.register(
+        Tool(
+            name="mark_recurring_paid",
+            description="Mark a recurring payment as paid. Auto-creates a transaction and advances the next due date.",
+            input_model=MarkRecurringPaidInput,
+            handler=mark_recurring_paid,
+        )
+    )
+    registry.register(
+        Tool(
+            name="delete_recurring_payment",
+            description="Delete a recurring payment by document id.",
+            input_model=DeleteRecurringPaymentInput,
+            handler=delete_recurring_payment,
         )
     )
 

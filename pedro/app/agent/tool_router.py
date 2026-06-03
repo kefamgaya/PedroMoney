@@ -1,0 +1,293 @@
+"""LLM-driven tool router.
+
+The orchestrator used to hardcode ``if intent == X: call tool Y``. That
+broke for any phrasing the regex did not anticipate, and it kept memory
+drowned out by templated branches.
+
+This module flips the model: the LLM is the brain. For every user
+message it sees:
+
+- the full Appwrite schema (so it knows what data exists),
+- a live snapshot of categories + recurring payments + goals + budgets,
+- the available tools with their JSON input schemas,
+- recent conversation turns,
+- relevant long-term memories,
+- active budgets/goals/settings.
+
+It then returns one of:
+
+- ``{"tool": "<name>", "args": {...}}`` — execute a tool,
+- ``{"tool": null, "reply": "..."}`` — no tool, just chat.
+
+All tool args are validated against the tool's Pydantic input model
+before any side effect runs, so the LLM cannot fabricate categories or
+bypass schema constraints.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from pedro.app.agent.context import AgentContext
+from pedro.app.agent.llm import LLMClient
+from pedro.app.agent.schema_provider import build_schema_summary
+from pedro.app.agent.tools import ToolRegistry
+from pedro.app.logging_config import get_logger
+
+log = get_logger("pedro.tool_router")
+
+
+ROUTER_SYSTEM_PROMPT = """You are Pedro's brain. You decide what action, if any, Pedro
+should take based on the owner's message. You are direct, in bro mode,
+and your primary job is real money tracking — not generic chat.
+
+Decision process:
+1. Read the owner message plus the recent conversation and memories.
+2. Decide whether this is a financial action (log, query, change), a
+   settings change, a memory worth storing, or pure chat.
+3. If it is a financial action, pick exactly one tool from the catalog
+   that matches. Pass the right args based on the input JSON schema.
+4. If you cannot confidently fill in the required fields, pick the
+   tool anyway with your best guess and lower your confidence in the
+   ``reason`` field — the orchestrator will ask the owner for the
+   missing pieces.
+5. If the message is just chat (greeting, joke, life update) and does
+   not warrant a tool, return ``tool=null`` and write a short
+   ``reply`` that nudges the owner back toward logging money.
+
+Hard rules:
+- Never invent categories. Use only the slugs in the live category
+  snapshot. If nothing fits, use ``other_expense`` or ``other_income``.
+- Never invent amounts. If the owner did not state one, still pick a
+  tool but mark it as needing clarification in the reason.
+- Use the schema strictly. The Pydantic validator will reject any
+  value that does not match (e.g., wrong type, bad enum, out-of-range
+  number).
+- Prefer the most specific tool. ``mark_recurring_paid`` for a known
+  bill, ``add_recurring_payment`` for a new one, ``add_transaction``
+  for a one-off.
+- For deletes, always use the delete tool. The orchestrator will
+  confirm before running.
+- When the owner says "i got paid" or "salary came in" with no amount
+  but they have a recurring salary payment, prefer
+  ``mark_recurring_paid`` over asking.
+- When the owner asks a question (budget, goal, summary), use the
+  read-only query tool (get_*, period/weekly summary).
+
+Output STRICT JSON only, no prose, no markdown fences:
+
+{
+  "tool": "<tool_name>" or null,
+  "args": { ... } or null,
+  "reason": "<one short sentence explaining the decision>"
+}
+"""
+
+
+@dataclass
+class RouterDecision:
+    tool_name: str | None
+    args: dict[str, Any] | None
+    reason: str
+    raw_reply: str | None = None
+
+
+class ToolRouter:
+    def __init__(
+        self,
+        llm: LLMClient,
+        registry: ToolRegistry,
+        *,
+        live_data_provider=None,
+    ) -> None:
+        self._llm = llm
+        self._registry = registry
+        self._live_data_provider = live_data_provider
+
+    async def decide(
+        self,
+        text: str,
+        *,
+        context: AgentContext,
+        recent_turns: list[dict] | None = None,
+        memories: list[dict] | None = None,
+    ) -> RouterDecision:
+        if self._llm is None:
+            return RouterDecision(
+                tool_name=None,
+                args=None,
+                reason="LLM disabled; no decision possible",
+            )
+
+        tool_catalog = self._registry.schemas()
+        messages = await self._build_messages(
+            text,
+            context=context,
+            recent_turns=recent_turns or [],
+            memories=memories or [],
+            tool_catalog=tool_catalog,
+        )
+        try:
+            raw = await self._llm.chat(
+                messages,
+                temperature=0.2,
+                max_tokens=600,
+                response_format={"type": "json_object"},
+            )
+        except Exception as exc:
+            log.warning("router_llm_failed", error=str(exc))
+            return RouterDecision(
+                tool_name=None,
+                args=None,
+                reason=f"LLM error: {exc}",
+            )
+        return self._parse(raw, tool_names={t["name"] for t in tool_catalog})
+
+    async def _build_messages(
+        self,
+        text: str,
+        *,
+        context: AgentContext,
+        recent_turns: list[dict],
+        memories: list[dict],
+        tool_catalog: list[dict],
+    ) -> list[dict[str, str]]:
+        schema_block = build_schema_summary()
+        live_block = ""
+        if self._live_data_provider is not None:
+            try:
+                live_block = await self._live_data_provider()
+            except Exception as exc:
+                log.warning("router_live_data_failed", error=str(exc))
+
+        owner_name = (context.owner or {}).get("displayName") if context.owner else None
+        name_clause = f" The owner's name is {owner_name}." if owner_name else ""
+
+        budget_block = ""
+        if context.active_budgets:
+            budget_block = "\n".join(
+                f"- {s['budget'].get('name')}: {s['spent']:,}/{int(s['budget']['amount']):,}"
+                for s in context.active_budgets
+            )
+        goal_block = ""
+        if context.active_goals:
+            goal_block = "\n".join(
+                f"- {s['goal'].get('name')}: {s['current']:,}/{s['target']:,}"
+                for s in context.active_goals
+            )
+        memory_block = ""
+        if memories:
+            memory_block = "\n".join(
+                f"- [{m.get('kind', 'fact')}] {m.get('content', '')}" for m in memories
+            )
+        recent_block = ""
+        if recent_turns:
+            recent_block = "\n".join(
+                f"{((t.get('role') or 'user')).upper()}: {t.get('content', '')}"
+                for t in recent_turns[-10:]
+            )
+
+        tools_block = "\n".join(
+            f"- {t['name']}: {t['description']}\n  input_schema: {json.dumps(t['input'], default=str)}"
+            for t in tool_catalog
+        )
+
+        user_payload = f"""Owner message: "{text}"
+{name_clause}
+
+Appwrite schema (collections + attributes):
+{schema_block}
+
+Live data snapshot (small subset, do not invent values not present here):
+{live_block or "(no live data available)"}
+
+Active budgets:
+{budget_block or "(none)"}
+
+Active goals:
+{goal_block or "(none)"}
+
+Relevant long-term memories:
+{memory_block or "(none)"}
+
+Recent conversation (oldest first):
+{recent_block or "(none)"}
+
+Available tools (pick one or null):
+{tools_block}
+
+Decide and reply with strict JSON.
+"""
+
+        return [
+            {"role": "system", "content": ROUTER_SYSTEM_PROMPT},
+            {"role": "user", "content": user_payload},
+        ]
+
+    def _parse(self, raw: str | None, *, tool_names: set[str]) -> RouterDecision:
+        if not raw:
+            return RouterDecision(tool_name=None, args=None, reason="empty LLM reply")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                return RouterDecision(
+                    tool_name=None,
+                    args=None,
+                    reason="router returned non-JSON",
+                    raw_reply=raw,
+                )
+            try:
+                data = json.loads(raw[start : end + 1])
+            except json.JSONDecodeError:
+                return RouterDecision(
+                    tool_name=None,
+                    args=None,
+                    reason="router returned invalid JSON",
+                    raw_reply=raw,
+                )
+        if not isinstance(data, dict):
+            return RouterDecision(
+                tool_name=None,
+                args=None,
+                reason="router returned non-object",
+                raw_reply=raw,
+            )
+
+        reason = str(data.get("reason") or "").strip()
+        tool_name = data.get("tool")
+        if tool_name is None or tool_name == "":
+            return RouterDecision(
+                tool_name=None,
+                args=None,
+                reason=reason or "router chose no tool",
+                raw_reply=str(data.get("reply") or "").strip() or None,
+            )
+        if tool_name not in tool_names:
+            return RouterDecision(
+                tool_name=None,
+                args=None,
+                reason=f"router picked unknown tool '{tool_name}'",
+                raw_reply=raw,
+            )
+        args = data.get("args")
+        if not isinstance(args, dict):
+            return RouterDecision(
+                tool_name=None,
+                args=None,
+                reason=f"router returned non-dict args for '{tool_name}'",
+                raw_reply=raw,
+            )
+        return RouterDecision(tool_name=tool_name, args=args, reason=reason, raw_reply=raw)
+
+
+async def _safe_optional(coro, default):
+    try:
+        return await coro
+    except Exception as exc:
+        log.warning("router_optional_failed", error=str(exc))
+        return default

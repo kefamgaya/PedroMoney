@@ -18,6 +18,7 @@ from pedro.app.appwrite.ids import (
     COLLECTION_INCOME,
     COLLECTION_MEMORIES,
     COLLECTION_OWNER_PROFILE,
+    COLLECTION_RECURRING_PAYMENTS,
     COLLECTION_SCHEDULED_MESSAGES,
     COLLECTION_SETTINGS,
     COLLECTION_TRANSACTIONS,
@@ -256,6 +257,26 @@ class GoalsRepository(_BaseRepo):
         from appwrite.query import Query
 
         return await self.list(queries=[Query.equal("status", "active")])
+
+
+class RecurringPaymentsRepository(_BaseRepo):
+    collection_id = COLLECTION_RECURRING_PAYMENTS
+
+    async def list_active(self) -> list[dict[str, Any]]:
+        from appwrite.query import Query
+
+        return await self.list(queries=[Query.equal("status", "active")])
+
+    async def list_due(self, now_iso: str) -> list[dict[str, Any]]:
+        from appwrite.query import Query
+
+        return await self.list(
+            queries=[
+                Query.equal("status", "active"),
+                Query.less_than_equal("nextDueDate", now_iso),
+                Query.order_asc("nextDueDate"),
+            ]
+        )
 
 
 class MemoriesRepository(_BaseRepo):

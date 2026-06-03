@@ -143,3 +143,74 @@ class GoalCreate(BaseModel):
         if v < 0:
             raise ValueError("amounts must be non-negative")
         return v
+
+
+class RecurringPaymentFrequency(str, Enum):
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    BIWEEKLY = "biweekly"
+    MONTHLY = "monthly"
+    QUARTERLY = "quarterly"
+    YEARLY = "yearly"
+
+
+class RecurringPaymentStatus(str, Enum):
+    ACTIVE = "active"
+    PAUSED = "paused"
+    CANCELLED = "cancelled"
+
+
+class RecurringPaymentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    type: TransactionType
+    amount: int
+    currency: str = Field(default="TZS", min_length=1, max_length=8)
+    category: str = Field(min_length=1, max_length=64)
+    merchant: str | None = Field(default=None, max_length=128)
+    billing_cycle: RecurringPaymentFrequency = RecurringPaymentFrequency.MONTHLY
+    interval_count: int = Field(default=1, ge=1, le=365)
+    start_date: date
+    next_due_date: date | None = None
+    auto_create_transaction: bool = True
+    notes: str | None = Field(default=None, max_length=1024)
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("amount must be positive")
+        return v
+
+    @field_validator("next_due_date")
+    @classmethod
+    def _next_after_start(cls, v: date | None, info) -> date | None:
+        start = info.data.get("start_date")
+        if v is not None and start is not None and v < start:
+            raise ValueError("next_due_date must be on or after start_date")
+        return v
+
+
+class RecurringPaymentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    amount: int | None = Field(default=None, gt=0)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    merchant: str | None = Field(default=None, max_length=128)
+    billing_cycle: RecurringPaymentFrequency | None = None
+    interval_count: int | None = Field(default=None, ge=1, le=365)
+    next_due_date: date | None = None
+    status: RecurringPaymentStatus | None = None
+    auto_create_transaction: bool | None = None
+    notes: str | None = Field(default=None, max_length=1024)
+
+
+class RecurringPaymentMarkPaid(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=128)
+    paid_date: date | None = None
+    create_transaction: bool = True
+    notes: str | None = Field(default=None, max_length=1024)

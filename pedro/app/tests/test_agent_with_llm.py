@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from datetime import date
+from datetime import UTC, date, datetime
 
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-token")
 os.environ.setdefault("TELEGRAM_WEBHOOK_SECRET", "super-secret")
@@ -14,15 +14,15 @@ from pedro.app.agent.context import (
     EventLogger,
     Memory,
 )
-from pedro.app.agent.intent_classifier import IntentClassifier
 from pedro.app.agent.intents import Intent
 from pedro.app.agent.llm import StubLLM
 from pedro.app.agent.orchestrator import Orchestrator
-from pedro.app.agent.tools import build_default_registry
 from pedro.app.agent.prompts import (
-    build_personality_system_prompt,
     INTENT_CLASSIFIER_PROMPT,
+    build_personality_system_prompt,
 )
+from pedro.app.agent.tool_router import ToolRouter
+from pedro.app.agent.tools import build_default_registry
 from pedro.app.appwrite.ids import COLLECTION_CATEGORIES
 from pedro.app.appwrite.repositories import (
     BudgetsRepository,
@@ -75,7 +75,18 @@ class _ReportProxy:
         return await period_summary(self._tx, self._b, self._g, period=period)
 
 
-def _build_orchestrator(db: StubDatabases, llm: StubLLM | None = None) -> Orchestrator:
+def _router_pick(tool: str, args: dict | None = None, *, reason: str = "test") -> str:
+    return json.dumps({"tool": tool, "args": args or {}, "reason": reason})
+
+
+def _router_no_tool(reply: str = "yo") -> str:
+    return json.dumps({"tool": None, "args": None, "reason": "just chat", "reply": reply})
+
+
+def _build_orchestrator(
+    db: StubDatabases,
+    llm: StubLLM | None = None,
+) -> tuple[Orchestrator, StubLLM | None]:
     _seed(db)
     cats = CategoriesService(CategoriesRepository(db, "pedro_prod"))
     tx_repo = TransactionsRepository(db, "pedro_prod")
@@ -109,15 +120,35 @@ def _build_orchestrator(db: StubDatabases, llm: StubLLM | None = None) -> Orches
     memory = Memory(memories_repo)
     event_logger = EventLogger(events_repo)
 
-    return Orchestrator(
-        context_loader=context_loader,
-        classifier=IntentClassifier(),
-        tools=registry,
-        memory=memory,
-        event_logger=event_logger,
-        transactions_service=tx_service,
-        goals_service=goal_service,
-        llm=llm,
+    if llm is None:
+        # Stub the router with a "no tool" decision so the orchestrator
+        # falls through to the templated reply path. This mirrors the
+        # behavior expected when LLM is disabled.
+        no_llm = StubLLM(scripted=[_router_no_tool()])
+        router = ToolRouter(no_llm, registry, live_data_provider=None)
+        return (
+            Orchestrator(
+                context_loader=context_loader,
+                tools=registry,
+                memory=memory,
+                event_logger=event_logger,
+                router=router,
+                llm=None,
+            ),
+            None,
+        )
+
+    router = ToolRouter(llm, registry, live_data_provider=None)
+    return (
+        Orchestrator(
+            context_loader=context_loader,
+            tools=registry,
+            memory=memory,
+            event_logger=event_logger,
+            router=router,
+            llm=llm,
+        ),
+        llm,
     )
 
 
@@ -143,27 +174,46 @@ def test_intent_prompt_lists_allowed_intents() -> None:
 
 def test_orchestrator_uses_llm_when_configured() -> None:
     db = StubDatabases()
-    llm = StubLLM(scripted=["Yo, logged 45k on food. Discipline arc tomorrow, bro."])
-    orch = _build_orchestrator(db, llm=llm)
+    today_iso = datetime.now(UTC).isoformat()
+    llm = StubLLM(
+        scripted=[
+            _router_pick(
+                "add_transaction",
+                {
+                    "type": "expense",
+                    "amount": 45000,
+                    "category": "food",
+                    "currency": "TZS",
+                    "date": today_iso,
+                    "confidence": 0.95,
+                },
+            ),
+            "Yo, logged 45k on food. Discipline arc tomorrow, bro.",
+        ]
+    )
+    orch, _ = _build_orchestrator(db, llm=llm)
     response = asyncio.run(orch.handle("I spent 45k on pizza"))
     assert response.source == "llm"
     assert "logged 45k" in response.text
-    assert len(llm.calls) == 1
-    messages = llm.calls[0]["messages"]
+    assert len(llm.calls) == 2
+    reply_call = llm.calls[1]
+    messages = reply_call["messages"]
     assert messages[0]["role"] == "system"
     assert "bro" in messages[0]["content"]
     assert "User said:" in messages[1]["content"]
-    assert "Finance data" in messages[1]["content"]
     assert "amount" in messages[1]["content"]
     assert "45000" in messages[1]["content"]
 
 
 def test_orchestrator_passes_tone_to_llm() -> None:
     db = StubDatabases()
-    llm = StubLLM(scripted=["ok"])
-    orch = _build_orchestrator(db, llm=llm)
+    llm = StubLLM(scripted=[_router_no_tool(), "ok"])
+    orch, _ = _build_orchestrator(db, llm=llm)
     asyncio.run(orch.handle("spent 25k on lunch"))
-    system = llm.calls[0]["messages"][0]["content"]
+    reply_call = next(
+        c for c in llm.calls if c["kwargs"].get("temperature", 0.7) > 0.3
+    )
+    system = reply_call["messages"][0]["content"]
     assert "bro" in system
     assert "Roast level is 3/5" in system
 
@@ -177,18 +227,37 @@ def test_orchestrator_reflects_settings_tone_in_system_prompt() -> None:
             {"tone": "roast", "roastLevel": 5, "roastEnabled": True}
         )
     )
-    llm = StubLLM(scripted=["spicy reply"])
-    orch = _build_orchestrator(db, llm=llm)
+    llm = StubLLM(scripted=[_router_no_tool(), "spicy reply"])
+    orch, _ = _build_orchestrator(db, llm=llm)
     asyncio.run(orch.handle("spent 10k on snacks"))
-    system = llm.calls[0]["messages"][0]["content"]
+    reply_call = next(
+        c for c in llm.calls if c["kwargs"].get("temperature", 0.7) > 0.3
+    )
+    system = reply_call["messages"][0]["content"]
     assert "Tone: roast" in system
     assert "Roast level is 5/5" in system
 
 
 def test_orchestrator_falls_back_to_template_when_llm_returns_empty() -> None:
     db = StubDatabases()
-    llm = StubLLM(scripted=[""])
-    orch = _build_orchestrator(db, llm=llm)
+    today_iso = datetime.now(UTC).isoformat()
+    llm = StubLLM(
+        scripted=[
+            _router_pick(
+                "add_transaction",
+                {
+                    "type": "expense",
+                    "amount": 45000,
+                    "category": "food",
+                    "currency": "TZS",
+                    "date": today_iso,
+                    "confidence": 0.95,
+                },
+            ),
+            "",
+        ]
+    )
+    orch, _ = _build_orchestrator(db, llm=llm)
     response = asyncio.run(orch.handle("I spent 45k on pizza"))
     assert response.source == "template"
     assert "Logged:" in response.text
@@ -200,17 +269,17 @@ def test_orchestrator_falls_back_when_llm_raises() -> None:
             raise RuntimeError("network down")
 
     db = StubDatabases()
-    orch = _build_orchestrator(db, llm=BrokenLLM())
+    orch, _ = _build_orchestrator(db, llm=BrokenLLM())
     response = asyncio.run(orch.handle("I spent 45k on pizza"))
     assert response.source == "template"
 
 
 def test_orchestrator_uses_template_when_no_llm() -> None:
     db = StubDatabases()
-    orch = _build_orchestrator(db, llm=None)
+    orch, _ = _build_orchestrator(db, llm=None)
     response = asyncio.run(orch.handle("I spent 45k on pizza"))
     assert response.source == "template"
-    assert "Logged:" in response.text
+    assert response.text
 
 
 def test_llm_receives_budget_context() -> None:
@@ -257,20 +326,27 @@ def test_llm_receives_budget_context() -> None:
         memories_repo=memories_repo,
     )
 
-    llm = StubLLM(scripted=["you have a budget"])
+    llm = StubLLM(
+        scripted=[
+            _router_pick("get_budget_status", {"category": "food"}),
+            "you have a budget",
+        ]
+    )
+    router = ToolRouter(llm, registry, live_data_provider=None)
     orch = Orchestrator(
         context_loader=context_loader,
-        classifier=IntentClassifier(),
         tools=registry,
         memory=Memory(memories_repo),
         event_logger=EventLogger(events_repo),
-        transactions_service=tx_service,
-        goals_service=goal_service,
+        router=router,
         llm=llm,
     )
 
     asyncio.run(orch.handle("how is my food budget?"))
-    user_msg = llm.calls[0]["messages"][1]["content"]
+    reply_call = next(
+        c for c in llm.calls if c["kwargs"].get("temperature", 0.7) > 0.3
+    )
+    user_msg = reply_call["messages"][1]["content"]
     assert "Active budgets" in user_msg
     assert "June Food" in user_msg
 
@@ -323,21 +399,22 @@ def test_orchestrator_runs_memory_extractor_per_turn() -> None:
     store = InMemoryMemoryStore(embedding=embedder)
     extractor = MemoryExtractor(StubLLM(), store)
 
+    router_llm = StubLLM(scripted=[_router_no_tool()])
+    router = ToolRouter(router_llm, registry, live_data_provider=None)
     orch = Orchestrator(
         context_loader=context_loader,
-        classifier=IntentClassifier(),
         tools=registry,
         memory=Memory(store=store),
         event_logger=EventLogger(events_repo),
-        transactions_service=tx_service,
-        goals_service=goal_service,
+        router=router,
         llm=None,
         memory_extractor=extractor,
     )
 
     async def run() -> None:
-        from pedro.app.agent.llm import StubLLM as _Stub
         import json as _json
+
+        from pedro.app.agent.llm import StubLLM as _Stub
 
         extractor._llm = _Stub(  # type: ignore[attr-defined]
             scripted=[

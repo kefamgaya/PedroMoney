@@ -194,8 +194,8 @@ def test_recall_falls_back_to_recent_when_search_empty() -> None:
 def test_orchestrator_stores_user_and_assistant_turns() -> None:
     async def run() -> None:
         from pedro.app.agent.context import AgentContext, EventLogger
-        from pedro.app.agent.intent_classifier import IntentClassifier
         from pedro.app.agent.orchestrator import Orchestrator
+        from pedro.app.agent.tool_router import ToolRouter
         from pedro.app.agent.tools import build_default_registry
         from pedro.app.appwrite.repositories import (
             ConversationEventsRepository,
@@ -217,14 +217,19 @@ def test_orchestrator_stores_user_and_assistant_turns() -> None:
             settings_service=None,
             report_service=None,
         )
+        llm = StubLLM(scripted=[
+            '{"tool": null, "args": null, "reason": "just chat"}',
+            '{"tool": null, "args": null, "reason": "just chat"}',
+            '{"tool": null, "args": null, "reason": "just chat"}',
+            '{"tool": null, "args": null, "reason": "just chat"}',
+        ])
+        router = ToolRouter(llm, registry, live_data_provider=None)
         orch = Orchestrator(
             context_loader=_StubContext(),  # type: ignore[arg-type]
-            classifier=IntentClassifier(),
             tools=registry,
             memory=Memory(store=store, chat_id="owner"),
             event_logger=EventLogger(events_repo),
-            transactions_service=None,
-            goals_service=None,
+            router=router,
             llm=None,
             memory_extractor=None,
         )
