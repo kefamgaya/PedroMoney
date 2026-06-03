@@ -40,6 +40,78 @@ class GetBudgetStatusInput(BaseModel):
     category: str | None = None
 
 
+class UpdateGoalProgressInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal_id: str = Field(min_length=1, max_length=128)
+    current_amount: int = Field(ge=0)
+
+
+class RememberFactInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=4096)
+    importance: int = Field(default=3, ge=1, le=10)
+
+
+class CreateCategoryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=128)
+    kind: str = Field(default="expense", pattern="^(expense|income)$")
+
+
+class ListCategoriesInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DeleteBudgetInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    budget_id: str = Field(min_length=1, max_length=128)
+
+
+class UpdateBudgetInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    budget_id: str = Field(min_length=1, max_length=128)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    amount: int | None = Field(default=None, gt=0)
+
+
+class DeleteAccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(min_length=1, max_length=128)
+
+
+class ListCorrectionRulesInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DeleteCorrectionRuleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str = Field(min_length=1, max_length=128)
+
+
+class UpdateRecurringPaymentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=128)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    amount: int | None = Field(default=None, gt=0)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    merchant: str | None = Field(default=None, max_length=128)
+    billing_cycle: str | None = Field(
+        default=None,
+        pattern="^(daily|weekly|biweekly|monthly|quarterly|yearly)$",
+    )
+    interval_count: int | None = Field(default=None, ge=1, le=365)
+    status: str | None = Field(default=None, pattern="^(active|paused|cancelled)$")
+
+
 class GetGoalStatusInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -269,6 +341,9 @@ def build_default_registry(
     owner_profile_repo=None,
     owner_chat_id: str = "owner",
     recurring_payments_service=None,
+    correction_rules_service=None,
+    categories_service=None,
+    memory=None,
 ) -> ToolRegistry:
     registry = ToolRegistry()
 
@@ -444,6 +519,89 @@ def build_default_registry(
 
     async def delete_goal(payload: DeleteGoalInput) -> dict:
         return await goals_service.delete(payload.goal_id)
+
+    async def update_goal_progress(payload: UpdateGoalProgressInput) -> dict:
+        return await goals_service.update_progress(
+            payload.goal_id, payload.current_amount
+        )
+
+    async def remember_fact(payload: RememberFactInput) -> dict:
+        if memory is None:
+            return {"stored": False, "reason": "memory not wired"}
+        doc = await memory.write(kind="fact", content=payload.content, importance=payload.importance)
+        return {"stored": True, "id": doc.get("$id", ""), "content": payload.content}
+
+    async def delete_budget(payload: DeleteBudgetInput) -> dict:
+        return await budgets_service.delete(payload.budget_id)
+
+    async def update_budget(payload: UpdateBudgetInput) -> dict:
+        return await budgets_service.update(
+            payload.budget_id,
+            name=payload.name,
+            amount=payload.amount,
+        )
+
+    async def create_category(payload: CreateCategoryInput) -> dict:
+        from pedro.app.appwrite.repositories import CategoriesRepository
+
+        repo = categories_service._repo if categories_service else None
+        if repo is None:
+            return {"created": False, "reason": "categories service not wired"}
+        now = datetime.now(timezone.utc).isoformat()
+        return await repo.create({
+            "slug": payload.slug,
+            "label": payload.label,
+            "kind": payload.kind,
+            "icon": "",
+            "isSystem": False,
+            "createdAt": now,
+        })
+
+    async def list_categories(payload: ListCategoriesInput) -> dict:
+        del payload
+        repo = categories_service._repo if categories_service else None
+        if repo is None:
+            return {"categories": []}
+        items = await repo.list()
+        return {"categories": items}
+
+    async def delete_account(payload: DeleteAccountInput) -> dict:
+        return await accounts_service.delete(payload.account_id)
+
+    async def list_correction_rules(payload: ListCorrectionRulesInput) -> dict:
+        del payload
+        repo = correction_rules_service._repo if correction_rules_service else None
+        if repo is None:
+            return {"rules": []}
+        items = await repo.list()
+        return {"rules": items}
+
+    async def delete_correction_rule(payload: DeleteCorrectionRuleInput) -> dict:
+        if correction_rules_service is None:
+            raise RuntimeError("correction_rules_service not wired")
+        existing = await correction_rules_service._repo.get(payload.rule_id)
+        await correction_rules_service._repo.delete(payload.rule_id)
+        return existing
+
+    async def update_recurring_payment(payload: UpdateRecurringPaymentInput) -> dict:
+        from pedro.app.finance.schemas import (
+            RecurringPaymentFrequency,
+            RecurringPaymentStatus,
+            RecurringPaymentUpdate,
+        )
+
+        if recurring_payments_service is None:
+            raise RuntimeError("recurring_payments_service not wired")
+        update = RecurringPaymentUpdate(
+            name=payload.name,
+            amount=payload.amount,
+            category=payload.category,
+            merchant=payload.merchant,
+            billing_cycle=RecurringPaymentFrequency(payload.billing_cycle) if payload.billing_cycle else None,
+            interval_count=payload.interval_count,
+            status=RecurringPaymentStatus(payload.status) if payload.status else None,
+        )
+        return await recurring_payments_service.update(payload.document_id, update)
 
     async def add_budget(payload: AddBudgetInput) -> dict:
         from datetime import timedelta
@@ -721,6 +879,86 @@ def build_default_registry(
             description="Delete a recurring payment by document id.",
             input_model=DeleteRecurringPaymentInput,
             handler=delete_recurring_payment,
+        )
+    )
+    registry.register(
+        Tool(
+            name="update_recurring_payment",
+            description="Update a recurring payment's name, amount, category, merchant, billing cycle, interval count, or status.",
+            input_model=UpdateRecurringPaymentInput,
+            handler=update_recurring_payment,
+        )
+    )
+    registry.register(
+        Tool(
+            name="update_goal_progress",
+            description="Update the current saved amount on a goal by goal id.",
+            input_model=UpdateGoalProgressInput,
+            handler=update_goal_progress,
+        )
+    )
+    registry.register(
+        Tool(
+            name="remember_fact",
+            description="Store a durable fact or preference the owner wants Pedro to remember long-term.",
+            input_model=RememberFactInput,
+            handler=remember_fact,
+        )
+    )
+    registry.register(
+        Tool(
+            name="create_category",
+            description="Create a new transaction category with a slug and label. Use when the owner asks to add a custom spending or income category.",
+            input_model=CreateCategoryInput,
+            handler=create_category,
+        )
+    )
+    registry.register(
+        Tool(
+            name="list_categories",
+            description="List all available transaction categories with their slugs and labels.",
+            input_model=ListCategoriesInput,
+            handler=list_categories,
+        )
+    )
+    registry.register(
+        Tool(
+            name="delete_budget",
+            description="Delete a budget by document id.",
+            input_model=DeleteBudgetInput,
+            handler=delete_budget,
+        )
+    )
+    registry.register(
+        Tool(
+            name="update_budget",
+            description="Update a budget's name or amount by document id.",
+            input_model=UpdateBudgetInput,
+            handler=update_budget,
+        )
+    )
+    registry.register(
+        Tool(
+            name="delete_account",
+            description="Close (soft-delete) an account or wallet by account id.",
+            input_model=DeleteAccountInput,
+            handler=delete_account,
+        )
+    )
+    registry.register(
+        Tool(
+            name="list_correction_rules",
+            description="List all merchant-to-category auto-correction rules the system has learned.",
+            input_model=ListCorrectionRulesInput,
+            handler=list_correction_rules,
+        )
+    )
+    registry.register(
+        Tool(
+            name="delete_correction_rule",
+            description="Delete a merchant-to-category auto-correction rule by its document id.",
+            input_model=DeleteCorrectionRuleInput,
+            handler=delete_correction_rule,
         )
     )
 

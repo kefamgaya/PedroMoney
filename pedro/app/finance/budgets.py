@@ -3,7 +3,7 @@ from typing import Any
 
 from pedro.app.appwrite.repositories import BudgetsRepository, TransactionsRepository, write_audit_log
 from pedro.app.finance.categories import CategoriesService
-from pedro.app.finance.schemas import BudgetCreate
+from pedro.app.finance.schemas import BudgetCreate, BudgetStatus
 
 
 def _to_doc(payload: BudgetCreate) -> dict:
@@ -68,6 +68,27 @@ class BudgetsService:
     async def get_statuses_for_active(self) -> list[dict[str, Any]]:
         active = await self._repo.list_active()
         return [await self.get_status(b["$id"]) for b in active]
+
+    async def update(self, budget_id: str, *, name: str | None = None, amount: int | None = None, status: str | None = None) -> dict:
+        changes: dict[str, Any] = {}
+        if name is not None:
+            changes["name"] = name
+        if amount is not None:
+            changes["amount"] = amount
+        if status is not None:
+            changes["status"] = status
+        if not changes:
+            return await self._repo.get(budget_id)
+        changes["updatedAt"] = datetime.now(timezone.utc).isoformat()
+        doc = await self._repo.update(budget_id, changes)
+        await self._audit(doc, "update", changes)
+        return doc
+
+    async def delete(self, budget_id: str) -> dict:
+        existing = await self._repo.get(budget_id)
+        await self._repo.delete(budget_id)
+        await self._audit(existing, "delete", {"deleted": True})
+        return existing
 
     async def _audit(self, doc: dict, action: str, changes: dict) -> None:
         await write_audit_log(

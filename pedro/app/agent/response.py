@@ -227,8 +227,79 @@ def format_delete_transaction(result: dict) -> str:
 
 
 def format_delete_goal(result: dict) -> str:
-    name = result.get("name", "goal")
-    return f"Deleted goal: {name}."
+    if not result:
+        return "Done."
+    return f"Deleted goal: {result.get('name', '')}."
+
+
+def format_update_goal_progress(result: dict) -> str:
+    if not result:
+        return "Goal progress updated."
+    name = result.get("name", "Goal")
+    current = int(result.get("currentAmount", 0))
+    target = int(result.get("targetAmount", 0))
+    return f"{name}: {current:,}/{target:,} saved."
+
+
+def format_delete_budget(result: dict) -> str:
+    if not result:
+        return "Budget deleted."
+    return f"Deleted budget: {result.get('name', '')}."
+
+
+def format_update_budget(result: dict) -> str:
+    if not result:
+        return "Budget updated."
+    name = result.get("name", "Budget")
+    amount = int(result.get("amount", 0))
+    currency = result.get("currency", "TZS")
+    return f"Budget updated: {name} — {amount:,} {currency}."
+
+
+def format_create_category(result: dict) -> str:
+    if not result:
+        return "Category created."
+    return f"Category created: {result.get('slug', '')} ({result.get('label', '')})."
+
+
+def format_list_categories(result: dict) -> str:
+    items = result.get("categories", [])
+    if not items:
+        return "No categories found."
+    lines = [f"{c.get('slug', '')} — {c.get('label', '')} ({c.get('kind', 'expense')})" for c in items]
+    return "Categories:\n- " + "\n- ".join(lines)
+
+
+def format_delete_account(result: dict) -> str:
+    if not result:
+        return "Account closed."
+    return f"Account closed: {result.get('name', '')}."
+
+
+def format_list_correction_rules(result: dict) -> str:
+    items = result.get("rules", [])
+    if not items:
+        return "No correction rules yet."
+    lines = [f"{r.get('merchant', '')} → {r.get('categoryId', '')} (hits: {r.get('hitCount', 0)})" for r in items]
+    return "Correction rules:\n- " + "\n- ".join(lines)
+
+
+def format_delete_correction_rule(result: dict) -> str:
+    if not result:
+        return "Correction rule deleted."
+    return f"Deleted rule for merchant: {result.get('merchant', '')}."
+
+
+def format_update_recurring_payment(result: dict) -> str:
+    if not result:
+        return "Recurring payment updated."
+    return f"Updated recurring payment: {result.get('name', '')}."
+
+
+def format_remember_fact(result: dict) -> str:
+    if not result.get("stored"):
+        return "Could not store that fact, bro."
+    return "Got it, I'll remember that."
 
 
 FORMATTERS = {
@@ -243,6 +314,16 @@ FORMATTERS = {
     Intent.CASHFLOW_FORECAST: format_cashflow_forecast,
     Intent.CREATE_GOAL: format_create_goal,
     Intent.CREATE_BUDGET: format_create_budget,
+    Intent.UPDATE_GOAL_PROGRESS: format_update_goal_progress,
+    Intent.UPDATE_BUDGET: format_update_budget,
+    Intent.DELETE_BUDGET: format_delete_budget,
+    Intent.CREATE_CATEGORY: format_create_category,
+    Intent.LIST_CATEGORIES: format_list_categories,
+    Intent.DELETE_ACCOUNT: format_delete_account,
+    Intent.LIST_CORRECTION_RULES: format_list_correction_rules,
+    Intent.DELETE_CORRECTION_RULE: format_delete_correction_rule,
+    Intent.UPDATE_RECURRING_PAYMENT: format_update_recurring_payment,
+    Intent.STORE_MEMORY: format_remember_fact,
     Intent.CREATE_ACCOUNT: format_create_account,
     Intent.LIST_ACCOUNTS: format_list_accounts,
     Intent.RECONCILE_ACCOUNT: format_reconcile_account,

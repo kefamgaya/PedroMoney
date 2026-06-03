@@ -234,6 +234,7 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
     rp_service = RecurringPaymentsService(rp_repo, tx_repo, cats, db_id)
     report_service = _WeeklyReportProxy(tx_repo, budget_service, goal_service)
 
+    tools_memory = Memory(repo=memories_repo, chat_id=chat_id)
     registry = build_default_registry(
         transactions_service=tx_service,
         budgets_service=budget_service,
@@ -244,6 +245,9 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
         owner_profile_repo=owner_repo,
         owner_chat_id=chat_id,
         recurring_payments_service=rp_service,
+        correction_rules_service=correction_rules_service,
+        categories_service=cats,
+        memory=tools_memory,
     )
 
     if llm is None:

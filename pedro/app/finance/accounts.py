@@ -60,6 +60,11 @@ class AccountsService:
     async def list_accounts(self) -> list[dict]:
         return await self._repo.list_active()
 
+    async def delete(self, account_id: str) -> dict:
+        existing = await self._repo.get(account_id)
+        await self._repo.update(account_id, {"status": "closed", "updatedAt": _now()})
+        return existing
+
     async def reconcile(self, *, account_id: str, actual_balance: int) -> dict:
         account = await self._repo.get(account_id)
         balances = await self.balances()
