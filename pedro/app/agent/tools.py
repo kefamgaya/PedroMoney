@@ -648,23 +648,29 @@ def build_default_registry(
         category = payload.category
         if category == "other_expense" and payload.type == "income":
             category = "other_income"
-        return await recurring_payments_service.create(
-            RecurringPaymentCreate(
-                name=payload.name,
-                type=TransactionType(payload.type),
-                amount=payload.amount,
-                currency=payload.currency,
-                account_id=payload.account_id,
-                category=category,
-                merchant=payload.merchant,
-                billing_cycle=RecurringPaymentFrequency(payload.billing_cycle),
-                interval_count=payload.interval_count,
-                start_date=start,
-                next_due_date=payload.next_due_date.date() if payload.next_due_date else None,
-                auto_create_transaction=payload.auto_create_transaction,
-                notes=payload.notes,
-            )
+        create = RecurringPaymentCreate(
+            name=payload.name,
+            type=TransactionType(payload.type),
+            amount=payload.amount,
+            currency=payload.currency,
+            account_id=payload.account_id,
+            category=category,
+            merchant=payload.merchant,
+            billing_cycle=RecurringPaymentFrequency(payload.billing_cycle),
+            interval_count=payload.interval_count,
+            start_date=start,
+            next_due_date=payload.next_due_date.date() if payload.next_due_date else None,
+            auto_create_transaction=payload.auto_create_transaction,
+            notes=payload.notes,
         )
+        try:
+            return await recurring_payments_service.create(create)
+        except Exception as exc:
+            err = str(exc)
+            if "Unknown attribute" in err and "accountId" in err:
+                create.account_id = None
+                return await recurring_payments_service.create(create)
+            raise
 
     async def list_recurring_payments(payload: ListRecurringPaymentsInput) -> dict:
         if recurring_payments_service is None:

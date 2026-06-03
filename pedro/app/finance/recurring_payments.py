@@ -33,12 +33,11 @@ def _now() -> str:
 
 def _to_doc(payload: RecurringPaymentCreate) -> dict[str, Any]:
     next_due = payload.next_due_date or payload.start_date
-    return {
+    doc: dict[str, Any] = {
         "name": payload.name,
         "type": payload.type.value,
         "amount": payload.amount,
         "currency": payload.currency,
-        "accountId": payload.account_id or "",
         "categoryId": payload.category,
         "merchant": payload.merchant or "",
         "billingCycle": payload.billing_cycle.value,
@@ -52,6 +51,9 @@ def _to_doc(payload: RecurringPaymentCreate) -> dict[str, Any]:
         "createdAt": _now(),
         "updatedAt": _now(),
     }
+    if payload.account_id:
+        doc["accountId"] = payload.account_id
+    return doc
 
 
 def _parse_date(value: str | None) -> date | None:

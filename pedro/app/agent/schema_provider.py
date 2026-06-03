@@ -82,11 +82,13 @@ async def build_live_data_summary(
 
 async def _safe_list(databases: Any, database_id: str, collection_id: str, limit: int):
     from appwrite.query import Query
+    from pedro.app.appwrite.repositories import _call
 
     queries = [Query.limit(limit)]
     if collection_id == "transactions":
         queries.insert(0, Query.order_desc("date"))
-    return await databases.list_documents(
+    return await _call(
+        databases.list_documents,
         database_id=database_id,
         collection_id=collection_id,
         queries=queries,

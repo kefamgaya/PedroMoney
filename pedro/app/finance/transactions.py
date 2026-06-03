@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timezone
+from typing import Any
 
 from pedro.app.appwrite.repositories import (
     ExpensesRepository,
@@ -16,12 +17,10 @@ def _now() -> str:
 
 def _to_doc(payload: TransactionCreate, category_slug: str) -> dict:
     now = _now()
-    return {
+    doc: dict[str, Any] = {
         "type": payload.type.value,
         "amount": payload.amount,
         "currency": payload.currency,
-        "accountId": payload.account_id or "",
-        "destinationAccountId": payload.destination_account_id or "",
         "categoryId": category_slug,
         "merchant": payload.merchant or "",
         "date": payload.date.isoformat(),
@@ -33,6 +32,11 @@ def _to_doc(payload: TransactionCreate, category_slug: str) -> dict:
         "createdAt": now,
         "updatedAt": now,
     }
+    if payload.account_id:
+        doc["accountId"] = payload.account_id
+    if payload.destination_account_id:
+        doc["destinationAccountId"] = payload.destination_account_id
+    return doc
 
 
 class TransactionsService:
