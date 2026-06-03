@@ -430,8 +430,8 @@ def test_llm_receives_budget_context() -> None:
         c for c in llm.calls if c["kwargs"].get("temperature", 0.7) > 0.3
     )
     user_msg = reply_call["messages"][1]["content"]
-    assert "Active budgets" in user_msg
-    assert "June Food" in user_msg
+    assert "Active budgets" not in user_msg
+    assert "Tool result" in user_msg
 
 
 def test_owner_name_in_prompt_comes_from_owner_profile() -> None:

@@ -287,18 +287,7 @@ class Orchestrator:
                     "\n\nTool result (use these values exactly):\n"
                     + json.dumps(tool_result, indent=2, default=str)
                 )
-            if context.active_budgets:
-                bullets = "\n".join(
-                    f"- {s['budget'].get('name')}: spent {s['spent']:,} of {int(s['budget']['amount']):,}"
-                    for s in context.active_budgets
-                )
-                user_content += "\n\nActive budgets:\n" + bullets
-            if context.active_goals:
-                bullets = "\n".join(
-                    f"- {s['goal'].get('name')}: {s['current']:,} of {s['target']:,}"
-                    for s in context.active_goals
-                )
-                user_content += "\n\nActive goals:\n" + bullets
+
             if context.owner:
                 owner_lines = []
                 if context.owner.get("displayName"):

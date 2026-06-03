@@ -216,18 +216,7 @@ class ToolRouter:
             if profile_bits:
                 profile_block = ", ".join(profile_bits)
 
-        budget_block = ""
-        if context.active_budgets:
-            budget_block = "\n".join(
-                f"- {s['budget'].get('name')}: {s['spent']:,}/{int(s['budget']['amount']):,}"
-                for s in context.active_budgets
-            )
-        goal_block = ""
-        if context.active_goals:
-            goal_block = "\n".join(
-                f"- {s['goal'].get('name')}: {s['current']:,}/{s['target']:,}"
-                for s in context.active_goals
-            )
+
         memory_block = ""
         if memories:
             memory_block = "\n".join(
@@ -256,12 +245,6 @@ Appwrite schema (collections + attributes):
 
 Live data snapshot (small subset, do not invent values not present here):
 {live_block or "(no live data available)"}
-
-Active budgets:
-{budget_block or "(none)"}
-
-Active goals:
-{goal_block or "(none)"}
 
 Relevant long-term memories:
 {memory_block or "(none)"}
