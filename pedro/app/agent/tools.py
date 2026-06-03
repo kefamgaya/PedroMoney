@@ -541,7 +541,7 @@ def build_default_registry(
     )
     registry.register(
         Tool(
-            name="add_budget",
+            name="create_budget",
             description="Create a new budget. The LLM should auto-compute period_start/period_end if not given (period_start defaults to today, period_end computed from period).",
             input_model=AddBudgetInput,
             handler=add_budget,
