@@ -40,8 +40,8 @@ async def _setup(*, dry_run: bool = False) -> int:
             print(f"would ensure {schema.id}: {len(schema.attributes)} attrs, {len(schema.indexes)} idx")
             continue
         await ensure_collection(db, database_id, schema)
-        await ensure_attributes(db, database_id, schema.id, schema.attributes)
-        await ensure_indexes(db, database_id, schema.id, schema.indexes)
+        await ensure_attributes(db, database_id, schema)
+        await ensure_indexes(db, database_id, schema)
         print(f"ok {schema.id}: ensured {len(schema.attributes)} attrs and {len(schema.indexes)} indexes")
     return 0
 
