@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 import re
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from pedro.app.agent.context import AgentContext, ContextLoader, EventLogger, Memory
 from pedro.app.agent.extraction import CATEGORY_KEYWORDS, extract_transaction
@@ -297,6 +298,16 @@ class Orchestrator:
                     owner_lines.append(f"timezone={context.owner.get('timezone')}")
                 if owner_lines:
                     user_content += "\n\nPinned owner profile:\n- " + "\n- ".join(owner_lines)
+            tz_name = (context.owner or {}).get("timezone") or "Africa/Dar_es_Salaam"
+            try:
+                tz = ZoneInfo(tz_name)
+            except (KeyError, TypeError):
+                tz = ZoneInfo("Africa/Dar_es_Salaam")
+            now_local = datetime.now(timezone.utc).astimezone(tz)
+            user_content += (
+                f"\n\nCurrent date/time in your timezone: "
+                f"{now_local.strftime('%A, %d %B %Y %H:%M:%S %Z')}"
+            )
             messages = [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_content},

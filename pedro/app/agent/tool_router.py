@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pedro.app.agent.context import AgentContext
 from pedro.app.agent.llm import LLMClient
@@ -38,6 +40,27 @@ from pedro.app.agent.tools import ToolRegistry
 from pedro.app.logging_config import get_logger
 
 log = get_logger("pedro.tool_router")
+
+EAT_TZ = ZoneInfo("Africa/Dar_es_Salaam")
+
+
+def _now_in_owner_tz(owner: dict | None) -> str:
+    tz_name = (owner or {}).get("timezone") or "Africa/Dar_es_Salaam"
+    try:
+        tz = ZoneInfo(tz_name)
+    except (KeyError, TypeError):
+        tz = EAT_TZ
+    now = datetime.now(timezone.utc).astimezone(tz)
+    return now.strftime("%A, %d %B %Y %H:%M:%S %Z")
+
+
+def _today_in_owner_tz(owner: dict | None) -> date:
+    tz_name = (owner or {}).get("timezone") or "Africa/Dar_es_Salaam"
+    try:
+        tz = ZoneInfo(tz_name)
+    except (KeyError, TypeError):
+        tz = EAT_TZ
+    return datetime.now(timezone.utc).astimezone(tz).date()
 
 
 ROUTER_SYSTEM_PROMPT = """You are Pedro's brain. You decide what action, if any, Pedro
@@ -217,6 +240,9 @@ class ToolRouter:
                 for t in recent_turns[-10:]
             )
 
+        now_str = _now_in_owner_tz(context.owner)
+        clock_block = f"Current date and time in your timezone: {now_str}"
+
         tools_block = "\n".join(
             f"- {t['name']}: {t['description']}\n  input_schema: {json.dumps(t['input'], default=str)}"
             for t in tool_catalog
@@ -245,6 +271,8 @@ Pinned owner profile:
 
 Recent conversation (oldest first):
 {recent_block or "(none)"}
+
+{clock_block}
 
 Available tools (pick one or null):
 {tools_block}
