@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -136,14 +136,14 @@ class AddRecurringPaymentInput(BaseModel):
     amount: int = Field(gt=0)
     currency: str = Field(default="TZS", min_length=1, max_length=8)
     account_id: str | None = Field(default=None, min_length=1, max_length=64)
-    category: str = Field(min_length=1, max_length=64)
+    category: str = Field(default="other_expense", min_length=1, max_length=64)
     merchant: str | None = Field(default=None, max_length=128)
     billing_cycle: str = Field(
         default="monthly",
         pattern="^(daily|weekly|biweekly|monthly|quarterly|yearly)$",
     )
     interval_count: int = Field(default=1, ge=1, le=365)
-    start_date: datetime
+    start_date: datetime | None = None
     next_due_date: datetime | None = None
     auto_create_transaction: bool = True
     notes: str | None = Field(default=None, max_length=1024)
@@ -442,6 +442,10 @@ def build_default_registry(
 
         if recurring_payments_service is None:
             raise RuntimeError("recurring_payments_service not wired")
+        start = payload.start_date.date() if payload.start_date else date.today()
+        category = payload.category
+        if category == "other_expense" and payload.type == "income":
+            category = "other_income"
         return await recurring_payments_service.create(
             RecurringPaymentCreate(
                 name=payload.name,
@@ -449,11 +453,11 @@ def build_default_registry(
                 amount=payload.amount,
                 currency=payload.currency,
                 account_id=payload.account_id,
-                category=payload.category,
+                category=category,
                 merchant=payload.merchant,
                 billing_cycle=RecurringPaymentFrequency(payload.billing_cycle),
                 interval_count=payload.interval_count,
-                start_date=payload.start_date.date(),
+                start_date=start,
                 next_due_date=payload.next_due_date.date() if payload.next_due_date else None,
                 auto_create_transaction=payload.auto_create_transaction,
                 notes=payload.notes,
@@ -638,7 +642,7 @@ def build_default_registry(
     registry.register(
         Tool(
             name="add_recurring_payment",
-            description="Create a recurring payment (rent, salary, subscription, etc.). Use when the user describes a money event that repeats on a schedule.",
+            description="Create a recurring payment (rent, salary, subscription, etc.). Use when the user describes a money event that repeats on a schedule. start_date defaults to today if omitted.",
             input_model=AddRecurringPaymentInput,
             handler=add_recurring_payment,
         )
