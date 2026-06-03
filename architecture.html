@@ -264,68 +264,76 @@ flowchart LR
   };
 
   const nodeToolMap = {
-    "📊 Transactions": "📊 Transactions",
-    "🔄 Recurring": "🔄 Recurring",
-    "📋 Budgets": "📋 Budgets",
-    "🎯 Goals": "🎯 Goals",
-    "🏦 Accounts": "🏦 Accounts",
-    "📁 Categories": "📁 Categories",
-    "📈 Reports": "📈 Reports",
-    "⚙️ Settings": "⚙️ Settings",
-    "🔍 Corrections": "🔍 Corrections",
-    "💭 Memory": "💭 Memory"
+    "TXN": "📊 Transactions",
+    "REC": "🔄 Recurring",
+    "BGT": "📋 Budgets",
+    "GL": "🎯 Goals",
+    "ACC": "🏦 Accounts",
+    "CAT": "📁 Categories",
+    "RPT": "📈 Reports",
+    "SET": "⚙️ Settings",
+    "CORR": "🔍 Corrections",
+    "MEMT": "💭 Memory"
+  };
+
+  const infoMap = {
+    "RT": ["🧠 LLM Router", [
+      "Receives: message + schema + live data + 34 tool schemas + context + memories",
+      "Decides per message: pick a tool, plan multi-step, or chat",
+      "Multi-step: max 3 steps with $step0/$last placeholder resolution",
+      "Tools validated by Pydantic before execution"
+    ]],
+    "EX": ["✅ Pydantic Validation", [
+      "Every tool has a Pydantic input model",
+      "Args validated before any side effect runs",
+      "LLM cannot fabricate categories, amounts, or IDs",
+      "Rejected args return error to orchestrator"
+    ]],
+    "CTX": ["📋 Per-Message Context", [
+      "Owner profile: displayName, defaultCurrency, timezone",
+      "Settings: tone, roastLevel, roastEnabled",
+      "Active budgets: name, amount, spent",
+      "Active goals: name, target, current",
+      "Recent turns: last 10 conversation messages"
+    ]],
+    "MEM": ["🗄️ Tiered Memory", [
+      "kind='turn': conversation turns, 30-day TTL",
+      "kind='fact': durable facts, 7-day dedup",
+      "Vector: OpenAI text-embedding-3-small (1536d)",
+      "Store: Qdrant self-hosted, COSINE distance",
+      "Recall: semantic search top_k=5 per message"
+    ]],
+    "WH": ["🌐 Webhook", [
+      "Route: POST /api/webhook",
+      "Budget: 3 second response time",
+      "Security: x-telegram-bot-api-secret-token validation",
+      "Idempotency: conversation_events.updateId in Appwrite",
+      "Owner-only: rejects non-owner chats silently"
+    ]],
+    "M": ["🗄️ Tiered Memory", [
+      "Appwrite memories collection - stores raw memory documents",
+      "kind='turn': conversation turns with 30-day TTL",
+      "kind='fact': durable facts with 7-day dedup",
+      "Qdrant vector search for semantic recall each message"
+    ]],
+    "VEC": ["🧬 Embeddings", [
+      "Model: OpenAI text-embedding-3-small",
+      "Dimensions: 1536",
+      "Distance: COSINE",
+      "Collection: pedro_memories"
+    ]]
   };
 
   window.callback = function(nodeId) {
-    const label = nodeId.trim();
-    const key = nodeToolMap[label];
-    if (key && toolData[key]) {
-      showTools(key, toolData[key]);
-    } else if (label.includes("Router")) {
-      showInfo("🧠 LLM Router", [
-        "Receives: message + schema + live data + 34 tool schemas + context + memories",
-        "Decides per message: pick a tool, plan multi-step, or chat",
-        "Multi-step: max 3 steps with $step0/$last placeholder resolution",
-        "Tools validated by Pydantic before execution"
-      ]);
-    } else if (label.includes("Execution")) {
-      showInfo("✅ Pydantic Validation", [
-        "Every tool has a Pydantic input model",
-        "Args validated before any side effect runs",
-        "LLM cannot fabricate categories, amounts, or IDs",
-        "Rejected args return error to orchestrator"
-      ]);
-    } else if (label.includes("Context")) {
-      showInfo("📋 Per-Message Context", [
-        "Owner profile: displayName, defaultCurrency, timezone",
-        "Settings: tone, roastLevel, roastEnabled",
-        "Active budgets: name, amount, spent",
-        "Active goals: name, target, current",
-        "Recent turns: last 10 conversation messages"
-      ]);
-    } else if (label.includes("Memory")) {
-      showInfo("🗄️ Tiered Memory", [
-        "kind='turn': conversation turns, 30-day TTL",
-        "kind='fact': durable facts, 7-day dedup",
-        "Vector: OpenAI text-embedding-3-small (1536d)",
-        "Store: Qdrant self-hosted, COSINE distance",
-        "Recall: semantic search top_k=5 per message"
-      ]);
-    } else if (label.includes("Webhook")) {
-      showInfo("🌐 Webhook", [
-        "Route: POST /api/webhook",
-        "Budget: 3 second response time",
-        "Security: x-telegram-bot-api-secret-token validation",
-        "Idempotency: conversation_events.updateId in Appwrite",
-        "Owner-only: rejects non-owner chats silently"
-      ]);
-    } else if (label.includes("Vectors")) {
-      showInfo("🧬 Embeddings", [
-        "Model: OpenAI text-embedding-3-small",
-        "Dimensions: 1536",
-        "Distance: COSINE",
-        "Collection: pedro_memories"
-      ]);
+    const id = nodeId.trim();
+    const toolKey = nodeToolMap[id];
+    if (toolKey && toolData[toolKey]) {
+      showTools(toolKey, toolData[toolKey]);
+      return;
+    }
+    const info = infoMap[id];
+    if (info) {
+      showInfo(info[0], info[1]);
     }
   };
 
