@@ -92,6 +92,22 @@ class Orchestrator:
 
         if decision.tool_name is not None and decision.args is not None:
             intent_label = self._intent_for_tool(decision.tool_name)
+
+            # Confirmation gate for destructive operations
+            if decision.tool_name in {"delete_transaction", "delete_goal", "delete_recurring_payment"}:
+                formatter = _TOOL_TO_FORMATTER.get(decision.tool_name)
+                self._pending_action = {
+                    "tool_name": decision.tool_name,
+                    "payload": decision.args,
+                    "intent": self._safe_intent(intent_label),
+                    "formatter": formatter,
+                }
+                return AgentResponse(
+                    text="Delete this record? Say 'yes' to confirm or 'no' to cancel, bro.",
+                    intent=self._safe_intent(intent_label),
+                    source="template",
+                )
+
             try:
                 result = await self._safe_call(decision.tool_name, decision.args)
             except Exception as exc:
@@ -375,6 +391,12 @@ class Orchestrator:
         )
 
 
+def _format_delete_recurring_payment(result: dict | None) -> str:
+    if not result:
+        return "Done."
+    return f"Deleted recurring payment: {result.get('name', '')}."
+
+
 def _format_default(result: dict | None) -> str:
     if not result:
         return "Done."
@@ -430,6 +452,7 @@ _FORMATTERS_BY_NAME: dict[str, Any] = {
     "update_settings": FORMATTERS[Intent.UPDATE_SETTINGS],
     "delete_transaction": FORMATTERS[Intent.DELETE_TRANSACTION],
     "delete_goal": FORMATTERS[Intent.DELETE_GOAL],
+    "delete_recurring_payment": _format_delete_recurring_payment,
 }
 
 _TOOL_TO_FORMATTER: dict[str, str] = {
@@ -442,6 +465,7 @@ _TOOL_TO_FORMATTER: dict[str, str] = {
     "update_settings": "update_settings",
     "delete_transaction": "delete_transaction",
     "delete_goal": "delete_goal",
+    "delete_recurring_payment": "delete_recurring_payment",
 }
 
 
