@@ -15,6 +15,12 @@ class Settings(BaseSettings):
     telegram_webhook_secret: str
     pedro_owner_chat_id: int
 
+    # Public webhook URL. When empty, it's derived from coolify_url
+    # (set automatically by Coolify) + the /api/webhook route.
+    telegram_webhook_url: str = ""
+    coolify_url: str = ""
+    webhook_check_interval_seconds: int = 1800
+
     appwrite_endpoint: str = "https://cloud.appwrite.io/v1"
     appwrite_project_id: str
     appwrite_api_key: str

@@ -1,3 +1,8 @@
+# Annotations must stay lazy: _BaseRepo defines a method named ``list``,
+# which would otherwise shadow the builtin in eager annotation evaluation
+# (crashes on Python 3.11 at import).
+from __future__ import annotations
+
 import asyncio
 import inspect
 import json

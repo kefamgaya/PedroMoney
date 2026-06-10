@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from aiogram import Bot, Dispatcher
@@ -5,13 +6,13 @@ from fastapi import FastAPI
 
 from pedro.app.agent.container import build_llm, get_orchestrator
 from pedro.app.agent.memory_bootstrap import ensure_collection
-from pedro.app.agent.memory_store import QdrantMemoryStore
 from pedro.app.agent.qdrant_client import build_qdrant_client, normalize_qdrant_url
 from pedro.app.config import get_settings
 from pedro.app.logging_config import configure_logging, get_logger
 from pedro.app.telegram.handlers import router as handlers_router
 from pedro.app.telegram.sender import build_bot
 from pedro.app.telegram.webhook import router as webhook_router
+from pedro.app.telegram.webhook_keeper import expected_webhook_url, run_webhook_keeper
 
 configure_logging()
 log = get_logger("pedro.main")
@@ -62,6 +63,33 @@ async def lifespan(app: FastAPI):
     scheduler.start()
     app.state.scheduler = scheduler
 
+    # Auto-register the Telegram webhook and keep re-asserting it so a
+    # fresh deploy (or a Telegram-side drop) heals without manual setWebhook.
+    webhook_url = expected_webhook_url(settings)
+    keeper_stop = asyncio.Event()
+    keeper_task: asyncio.Task | None = None
+    if webhook_url:
+        keeper_task = asyncio.create_task(
+            run_webhook_keeper(
+                bot,
+                url=webhook_url,
+                secret=settings.telegram_webhook_secret,
+                interval_seconds=settings.webhook_check_interval_seconds,
+                stop_event=keeper_stop,
+            ),
+            name="pedro-webhook-keeper",
+        )
+        log.info(
+            "webhook.keeper_started",
+            url=webhook_url,
+            interval_seconds=settings.webhook_check_interval_seconds,
+        )
+    else:
+        log.warning(
+            "webhook.keeper_disabled",
+            reason="no TELEGRAM_WEBHOOK_URL or COOLIFY_URL configured",
+        )
+
     log.info(
         "pedro_started",
         env=settings.app_env,
@@ -74,6 +102,12 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if keeper_task is not None:
+            keeper_stop.set()
+            try:
+                await asyncio.wait_for(keeper_task, timeout=5.0)
+            except (TimeoutError, asyncio.CancelledError):
+                keeper_task.cancel()
         try:
             await scheduler.stop()
         except Exception as exc:
