@@ -89,12 +89,19 @@ class AccountsService:
 
     async def balances(self, *, as_of: str | None = None) -> dict:
         accounts = await self._repo.list_active()
-        txs = await self._tx.list_until(as_of) if as_of else await self._tx.list_recent(limit=500)
+        txs = (
+            await self._tx.list_until(as_of)
+            if as_of
+            else await self._tx.list_all_transactions()
+        )
         rows: list[dict] = []
         for account in accounts:
             balance = int(account.get("openingBalance", 0))
             account_id = account.get("$id")
+            account_currency = account.get("currency") or "TZS"
             for tx in txs:
+                if (tx.get("currency") or "TZS") != account_currency:
+                    continue
                 amount = int(tx.get("amount", 0))
                 if tx.get("type") == "transfer":
                     if tx.get("accountId") == account_id:
@@ -117,4 +124,12 @@ class AccountsService:
                 }
             )
         total = sum(int(r["balance"]) for r in rows)
-        return {"accounts": rows, "total_balance": total}
+        totals_by_currency: dict[str, int] = {}
+        for r in rows:
+            currency = r["account"].get("currency") or "TZS"
+            totals_by_currency[currency] = totals_by_currency.get(currency, 0) + int(r["balance"])
+        return {
+            "accounts": rows,
+            "total_balance": total,
+            "totals_by_currency": totals_by_currency,
+        }

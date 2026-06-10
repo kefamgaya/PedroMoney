@@ -104,11 +104,14 @@ class RecurringPaymentsService:
         transactions_repo: TransactionsRepository,
         categories: CategoriesService,
         database_id: str,
+        *,
+        transactions_service=None,
     ) -> None:
         self._repo = repo
         self._tx = transactions_repo
         self._categories = categories
         self._database_id = database_id
+        self._tx_service = transactions_service
 
     async def create(self, payload: RecurringPaymentCreate) -> dict[str, Any]:
         await self._categories.resolve(payload.category)
@@ -195,18 +198,34 @@ class RecurringPaymentsService:
         notes: str | None = None,
     ) -> dict[str, Any]:
         existing = dict(await self._repo.get(document_id))
+        status = existing.get("status", "active")
+        if status != "active":
+            name = existing.get("name", "that payment")
+            raise ValueError(f"'{name}' is {status} — set it back to active first")
         paid = paid_date or datetime.now(timezone.utc).date()
+        if existing.get("lastPaidDate") == paid.isoformat():
+            # Already marked paid for this date (double-tap or retried
+            # confirmation) — don't create a second transaction or
+            # advance the due date again.
+            return {
+                "recurring": existing,
+                "transaction": None,
+                "next_due_date": existing.get("nextDueDate"),
+                "already_paid": True,
+            }
         cycle = existing.get("billingCycle", "monthly")
         interval = int(existing.get("intervalCount", 1) or 1)
         current_due = _parse_date(existing.get("nextDueDate")) or paid
         next_due = _advance_due(current_due, cycle, interval)
         tx_doc: dict[str, Any] | None = None
         if create_transaction and existing.get("autoCreateTransaction", True):
-            from pedro.app.finance.transactions import TransactionsService
+            tx_service = self._tx_service
+            if tx_service is None:
+                from pedro.app.finance.transactions import TransactionsService
 
-            tx_service = TransactionsService(
-                self._tx, self._categories, self._database_id
-            )
+                tx_service = TransactionsService(
+                    self._tx, self._categories, self._database_id
+                )
             tx_doc = await tx_service.add(
                 TransactionCreate(
                     type=TransactionType(existing.get("type", "expense")),

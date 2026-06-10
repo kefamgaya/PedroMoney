@@ -269,15 +269,22 @@ def test_runner_dedup_key_handles_missing_ids() -> None:
         {"budget_status": {"budget": {"name": "Food"}}},
         now_utc=datetime(2026, 6, 1, tzinfo=timezone.utc),
     )
-    assert key == "threshold_warning:Food"
+    assert key == "threshold_warning:Food:warn:2026-06-01"
+    key = ProactivePlanRunner._dedup_key(
+        "threshold_warning",
+        {"budget_status": {"budget": {"name": "Food"}, "hard_limit": True}},
+        now_utc=datetime(2026, 6, 1, tzinfo=timezone.utc),
+    )
+    assert key == "threshold_warning:Food:hard:2026-06-01"
     key = ProactivePlanRunner._dedup_key(
         "weekly_review",
         {},
         now_utc=datetime(2026, 6, 1, tzinfo=timezone.utc),
     )
     assert key == "weekly_review:2026-W23"
+    # Only one check-in may be pending at a time — constant key.
     key = ProactivePlanRunner._dedup_key("random_checkin", {}, now_utc=None)
-    assert key is None
+    assert key == "random_checkin"
 
 
 def test_runner_loads_memories_tx_and_events() -> None:

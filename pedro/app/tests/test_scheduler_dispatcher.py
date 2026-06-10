@@ -62,7 +62,9 @@ def test_dispatch_template_threshold_marks_sent() -> None:
     async def run() -> None:
         repo = _repo()
         bot = _StubBot()
-        d = MessageDispatcher(bot=bot, repo=repo, chat_id=42)
+        d = MessageDispatcher(
+            bot=bot, repo=repo, chat_id=42, settings_provider=_open_settings
+        )
         doc = await enqueue(
             repo,
             kind="threshold_warning",
@@ -91,7 +93,9 @@ def test_dispatch_template_weekly_review() -> None:
     async def run() -> None:
         repo = _repo()
         bot = _StubBot()
-        d = MessageDispatcher(bot=bot, repo=repo, chat_id=42)
+        d = MessageDispatcher(
+            bot=bot, repo=repo, chat_id=42, settings_provider=_open_settings
+        )
         doc = await enqueue(
             repo,
             kind="weekly_review",
@@ -273,7 +277,9 @@ def test_dispatch_marks_failed_for_unknown_kind() -> None:
     async def run() -> None:
         repo = _repo()
         bot = _StubBot()
-        d = MessageDispatcher(bot=bot, repo=repo, chat_id=42)
+        d = MessageDispatcher(
+            bot=bot, repo=repo, chat_id=42, settings_provider=_open_settings
+        )
         doc = await enqueue(
             repo,
             kind="mystery_kind",
@@ -295,7 +301,9 @@ def test_dispatch_uses_custom_send_fn() -> None:
         async def my_send(chat_id: int, text: str) -> None:
             captured.append((chat_id, text))
 
-        d = MessageDispatcher(bot=bot, repo=repo, chat_id=99, send=my_send)
+        d = MessageDispatcher(
+            bot=bot, repo=repo, chat_id=99, send=my_send, settings_provider=_open_settings
+        )
         doc = await enqueue(
             repo,
             kind="goal_celebration",
@@ -318,7 +326,9 @@ def test_dispatch_retries_then_succeeds() -> None:
         repo = _repo()
         bot = _StubBot()
         bot.fail_n = 1
-        d = MessageDispatcher(bot=bot, repo=repo, chat_id=42)
+        d = MessageDispatcher(
+            bot=bot, repo=repo, chat_id=42, settings_provider=_open_settings
+        )
         doc = await enqueue(
             repo,
             kind="threshold_warning",

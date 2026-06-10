@@ -9,6 +9,9 @@ from pedro.app.appwrite.repositories import (
 )
 from pedro.app.finance.categories import CategoriesService
 from pedro.app.finance.schemas import TransactionCreate, TransactionUpdate
+from pedro.app.logging_config import get_logger
+
+log = get_logger("pedro.finance.transactions")
 
 
 def _now() -> str:
@@ -64,8 +67,16 @@ class TransactionsService:
         data = _to_doc(payload, cat["slug"])
         document_id = payload.idempotency_key
         doc = await self._repo.create(data, document_id=document_id)
-        await self._sync_mirror_create(doc)
-        await self._audit(doc, "create", data)
+        # The canonical write succeeded; mirror/audit failures must not
+        # surface as a tool error or the owner retries and double-logs.
+        try:
+            await self._sync_mirror_create(doc)
+        except Exception as exc:
+            log.error("mirror_create_failed", tx_id=doc.get("$id"), error=str(exc))
+        try:
+            await self._audit(doc, "create", data)
+        except Exception as exc:
+            log.error("audit_write_failed", tx_id=doc.get("$id"), error=str(exc))
         return doc
 
     async def get(self, document_id: str) -> dict:
@@ -98,8 +109,14 @@ class TransactionsService:
             return existing
         changes["updatedAt"] = _now()
         doc = await self._repo.update(document_id, changes)
-        await self._sync_mirror_update(existing, doc)
-        await self._audit(doc, "update", changes)
+        try:
+            await self._sync_mirror_update(existing, doc)
+        except Exception as exc:
+            log.error("mirror_update_failed", tx_id=doc.get("$id"), error=str(exc))
+        try:
+            await self._audit(doc, "update", changes)
+        except Exception as exc:
+            log.error("audit_write_failed", tx_id=doc.get("$id"), error=str(exc))
         if doc.get("merchant") and doc.get("categoryId") != existing.get("categoryId"):
             await self._learn_correction(doc)
         return doc
@@ -108,7 +125,10 @@ class TransactionsService:
         existing = await self._repo.get(document_id)
         await self._repo.delete(document_id)
         await self._sync_mirror_delete(existing)
-        await self._audit(existing, "delete", {"deleted": True})
+        try:
+            await self._audit(existing, "delete", {"deleted": True})
+        except Exception as exc:
+            log.error("audit_write_failed", tx_id=existing.get("$id"), error=str(exc))
 
     async def list_recent(self, *, limit: int = 20, tx_type: str | None = None) -> list[dict]:
         return await self._repo.list_recent(limit=limit, tx_type=tx_type)

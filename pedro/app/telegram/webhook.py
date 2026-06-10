@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from aiogram import Bot, Dispatcher
 from aiogram.types import Update
@@ -5,7 +7,7 @@ from aiogram.types import Update
 from pedro.app.appwrite.client import get_databases
 from pedro.app.config import get_settings
 from pedro.app.logging_config import get_logger
-from pedro.app.telegram.idempotency import seen_update
+from pedro.app.telegram.idempotency import claim_update, seen_update
 from pedro.app.telegram.security import is_owner_chat, is_valid_webhook_secret
 from pedro.app.telegram.update_context import (
     reset_current_update_id,
@@ -14,6 +16,9 @@ from pedro.app.telegram.update_context import (
 
 router = APIRouter()
 log = get_logger(__name__)
+
+# Keep strong references so in-flight update tasks aren't garbage collected.
+_background_tasks: set[asyncio.Task] = set()
 
 
 @router.post("/api/webhook")
@@ -45,6 +50,17 @@ async def telegram_webhook(
             ):
                 log.info("webhook_duplicate", update_id=update_id)
                 return {"ok": True}
+            # Claim before processing: a Telegram retry arriving while this
+            # delivery is still mid-flight (slow LLM call) must not be
+            # processed twice. The claim row's deterministic id makes the
+            # second create fail atomically.
+            if not await claim_update(
+                databases,
+                database_id=settings.appwrite_database_id,
+                update_id=update_id,
+            ):
+                log.info("webhook_duplicate_claim", update_id=update_id)
+                return {"ok": True}
         except Exception as exc:
             log.warning("idempotency_check_skipped", error=str(exc))
 
@@ -57,12 +73,25 @@ async def telegram_webhook(
         message_type=_classify_update(update),
         text_preview=_text_preview(update),
     )
+    # Ack Telegram immediately and process in the background. Holding the
+    # response open for the whole LLM pipeline makes Telegram time out and
+    # retry — the duplicate-transaction path, not an edge case.
+    task = asyncio.create_task(_process_update(bot, dispatcher, update, update_id))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return {"ok": True}
+
+
+async def _process_update(
+    bot: Bot, dispatcher: Dispatcher, update: Update, update_id: str | None
+) -> None:
     token = set_current_update_id(update_id)
     try:
         await dispatcher.feed_update(bot, update)
+    except Exception as exc:
+        log.error("update_processing_failed", update_id=update_id, error=str(exc))
     finally:
         reset_current_update_id(token)
-    return {"ok": True}
 
 
 def _extract_chat_id(update: Update) -> int | None:

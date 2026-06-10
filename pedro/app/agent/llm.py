@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -7,6 +8,18 @@ import httpx
 
 class LLMError(Exception):
     pass
+
+
+# Base delay for exponential backoff between retries. Client errors other
+# than 429 are never retried — a 401 will not fix itself.
+RETRY_BASE_DELAY_SECONDS = 0.25
+
+
+def _is_retryable(exc: Exception) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status == 429 or status >= 500
+    return True
 
 
 class LLMClient:
@@ -71,7 +84,10 @@ class LLMClient:
                 return data["choices"][0]["message"]["content"]
             except (httpx.HTTPError, KeyError, IndexError) as exc:
                 last_exc = exc
+                if not _is_retryable(exc):
+                    break
                 if attempt < self._max_retries:
+                    await asyncio.sleep(RETRY_BASE_DELAY_SECONDS * (2**attempt))
                     continue
         raise LLMError(f"LLM request failed after {self._max_retries + 1} attempts: {last_exc}")
 
@@ -96,7 +112,10 @@ class LLMClient:
                 return [item["embedding"] for item in data["data"]]
             except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
                 last_exc = exc
+                if not _is_retryable(exc):
+                    break
                 if attempt < self._max_retries:
+                    await asyncio.sleep(RETRY_BASE_DELAY_SECONDS * (2**attempt))
                     continue
         raise LLMError(f"LLM embeddings failed after {self._max_retries + 1} attempts: {last_exc}")
 

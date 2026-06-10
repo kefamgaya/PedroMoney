@@ -86,9 +86,16 @@ class MemoryExtractor:
         *,
         intent: str | None = None,
         source_event_id: str | None = None,
+        store_turn: bool = True,
     ) -> dict[str, list[str]]:
-        """Store a raw turn + extracted facts. Returns ``{"turn_id", "fact_ids"}``."""
-        turn_id = await self._store_turn(text, intent=intent, source_event_id=source_event_id)
+        """Store a raw turn + extracted facts. Returns ``{"turn_id", "fact_ids"}``.
+
+        Pass ``store_turn=False`` when the caller already persisted the
+        turn (the orchestrator does) to avoid duplicate history entries.
+        """
+        turn_id = ""
+        if store_turn:
+            turn_id = await self._store_turn(text, intent=intent, source_event_id=source_event_id)
         fact_ids: list[str] = []
         payload = await self._ask_llm(text)
         if not payload:

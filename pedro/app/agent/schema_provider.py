@@ -44,7 +44,7 @@ def build_schema_summary() -> str:
 
 
 async def build_live_data_summary(
-    databases: Any, database_id: str, *, max_per_collection: int = 200
+    databases: Any, database_id: str, *, max_per_collection: int = 30
 ) -> str:
     """Fetch a small live snapshot for collections the LLM needs to be aware of.
 

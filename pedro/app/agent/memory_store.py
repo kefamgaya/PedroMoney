@@ -14,6 +14,7 @@ Two kinds of records live in the same collection:
 
 from __future__ import annotations
 
+import asyncio
 import math
 import uuid
 from dataclasses import dataclass
@@ -105,6 +106,11 @@ def _is_expired(payload: dict[str, Any]) -> bool:
 
 
 class QdrantMemoryStore:
+    # Hard ceiling on points pulled per scroll-based read; keeps a runaway
+    # collection from stalling a single recall.
+    SCROLL_CAP = 2000
+    SCROLL_PAGE = 200
+
     def __init__(self, client, *, collection_name: str, embedding: EmbeddingClient) -> None:
         self._client = client
         self._collection = collection_name
@@ -113,6 +119,56 @@ class QdrantMemoryStore:
     @property
     def collection_name(self) -> str:
         return self._collection
+
+    async def _scroll_all(self, scroll_filter) -> list:
+        """Fetch every matching point (up to SCROLL_CAP), following scroll
+        pages. qdrant scroll order is by point id — effectively random for
+        uuid4 ids — so callers must sort the full set, never a single page.
+        """
+        points: list = []
+        offset = None
+        while len(points) < self.SCROLL_CAP:
+            kwargs: dict[str, Any] = {
+                "collection_name": self._collection,
+                "scroll_filter": scroll_filter,
+                "limit": self.SCROLL_PAGE,
+                "with_payload": True,
+                "with_vectors": False,
+            }
+            if offset is not None:
+                kwargs["offset"] = offset
+            page, next_offset = await asyncio.to_thread(self._client.scroll, **kwargs)
+            points.extend(page)
+            if next_offset is None or not page:
+                break
+            offset = next_offset
+        return points
+
+    def _partition_expired(self, points: list) -> tuple[list, list[str]]:
+        live: list = []
+        expired_ids: list[str] = []
+        for p in points:
+            if _is_expired(p.payload or {}):
+                expired_ids.append(str(p.id))
+            else:
+                live.append(p)
+        return live, expired_ids
+
+    async def _purge(self, point_ids: list[str]) -> None:
+        """Best-effort delete of expired points so the collection doesn't
+        grow without bound (expiry is otherwise only filtered on read)."""
+        if not point_ids:
+            return
+        try:
+            from qdrant_client.models import PointIdsList
+
+            await asyncio.to_thread(
+                self._client.delete,
+                collection_name=self._collection,
+                points_selector=PointIdsList(points=point_ids),
+            )
+        except Exception as exc:
+            log.warning("memory_purge_failed", error=str(exc))
 
     async def upsert(
         self,
@@ -148,7 +204,12 @@ class QdrantMemoryStore:
         if intent is not None:
             payload["intent"] = intent
         point = PointStruct(id=point_id, vector=vector, payload=payload)
-        self._client.upsert(collection_name=self._collection, points=[point], wait=True)
+        await asyncio.to_thread(
+            self._client.upsert,
+            collection_name=self._collection,
+            points=[point],
+            wait=True,
+        )
         return point_id
 
     async def search(
@@ -178,7 +239,8 @@ class QdrantMemoryStore:
         if chat_id is not None:
             must.append(FieldCondition(key="chat_id", match=MatchValue(value=chat_id)))
         query_filter = Filter(must=must) if must else None
-        hits = self._client.search(
+        hits = await asyncio.to_thread(
+            self._client.search,
             collection_name=self._collection,
             query_vector=vector,
             query_filter=query_filter,
@@ -198,14 +260,9 @@ class QdrantMemoryStore:
         if chat_id is not None:
             must.append(FieldCondition(key="chat_id", match=MatchValue(value=chat_id)))
         query_filter = Filter(must=must) if must else None
-        points, _ = self._client.scroll(
-            collection_name=self._collection,
-            scroll_filter=query_filter,
-            limit=max(limit * 4, 50),
-            with_payload=True,
-            with_vectors=False,
-        )
-        live = [p for p in points if not _is_expired(p.payload or {})]
+        points = await self._scroll_all(query_filter)
+        live, expired_ids = self._partition_expired(points)
+        await self._purge(expired_ids)
         live.sort(key=lambda p: p.payload.get("created_at", ""), reverse=True)
         return [self._to_item(p, include_score=False) for p in live[:limit]]
 
@@ -220,14 +277,9 @@ class QdrantMemoryStore:
                 FieldCondition(key="chat_id", match=MatchValue(value=chat_id)),
             ]
         )
-        points, _ = self._client.scroll(
-            collection_name=self._collection,
-            scroll_filter=query_filter,
-            limit=max(limit * 4, 50),
-            with_payload=True,
-            with_vectors=False,
-        )
-        live = [p for p in points if not _is_expired(p.payload or {})]
+        points = await self._scroll_all(query_filter)
+        live, expired_ids = self._partition_expired(points)
+        await self._purge(expired_ids)
         live.sort(key=lambda p: p.payload.get("created_at", ""))
         return [self._to_item(p, include_score=False) for p in live[-limit:]]
 
@@ -239,13 +291,7 @@ class QdrantMemoryStore:
         query_filter = Filter(
             must=[FieldCondition(key="content_hash", match=MatchValue(value=content_hash))]
         )
-        points, _ = self._client.scroll(
-            collection_name=self._collection,
-            scroll_filter=query_filter,
-            limit=50,
-            with_payload=True,
-            with_vectors=False,
-        )
+        points = await self._scroll_all(query_filter)
         cutoff = datetime.now(timezone.utc).timestamp() - within_seconds
         out: list[MemoryItem] = []
         for p in points:

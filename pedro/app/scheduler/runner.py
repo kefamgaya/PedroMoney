@@ -213,33 +213,79 @@ class ProactivePlanRunner:
                 latest = ts
         return latest
 
-    async def _existing_dedup_keys(self, now_utc: datetime) -> set[str]:
-        keys: set[str] = set()
-        try:
-            from appwrite.query import Query
+    # How far back sent rows still suppress re-enqueueing the same item.
+    SENT_DEDUP_LOOKBACK_DAYS = 35
 
-            pending = await self._scheduled.list(
+    async def _existing_dedup_keys(self, now_utc: datetime) -> set[str]:
+        """Dedup keys for rows that should block new enqueues.
+
+        Pending rows always block. Sent rows block too — without them the
+        planner re-enqueued the same threshold warning every cycle as soon
+        as the previous one went out, flooding the owner.
+        """
+        keys: set[str] = set()
+        from appwrite.query import Query
+
+        try:
+            pending = await self._scheduled.list_all(
                 queries=[Query.equal("status", "pending")]
             )
         except Exception:
-            return keys
+            pending = []
+        cutoff = (now_utc - timedelta(days=self.SENT_DEDUP_LOOKBACK_DAYS)).isoformat()
+        try:
+            sent = await self._scheduled.list_all(
+                queries=[
+                    Query.equal("status", "sent"),
+                    Query.greater_than_equal("sentAt", cutoff),
+                ]
+            )
+        except Exception:
+            sent = []
         for d in pending:
+            key = self._row_dedup_key(d, now_utc=now_utc)
+            if key is not None:
+                keys.add(key)
+        for d in sent:
             kind = d.get("kind", "")
-            payload = d.get("payload")
-            parsed: dict[str, Any] = {}
-            if isinstance(payload, str):
-                import json
-
-                try:
-                    parsed = json.loads(payload)
-                except ValueError:
-                    parsed = {}
-            elif isinstance(payload, dict):
-                parsed = payload
-            key = self._dedup_key(kind, parsed, now_utc=now_utc)
+            if kind == "random_checkin":
+                # Sent check-ins must not block future ones; spacing is
+                # the cooldown's job, not dedup's.
+                continue
+            key = self._row_dedup_key(d, now_utc=now_utc)
             if key is not None:
                 keys.add(key)
         return keys
+
+    def _row_dedup_key(self, row: dict[str, Any], *, now_utc: datetime) -> str | None:
+        payload = row.get("payload")
+        parsed: dict[str, Any] = {}
+        if isinstance(payload, str):
+            import json
+
+            try:
+                parsed = json.loads(payload)
+            except ValueError:
+                parsed = {}
+        elif isinstance(payload, dict):
+            parsed = payload
+        when = self._row_moment(row) or now_utc
+        return self._dedup_key(row.get("kind", ""), parsed, now_utc=when)
+
+    @staticmethod
+    def _row_moment(row: dict[str, Any]) -> datetime | None:
+        for field in ("sentAt", "scheduledFor", "$createdAt"):
+            raw = row.get(field)
+            if not raw:
+                continue
+            try:
+                ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            return ts
+        return None
 
     @staticmethod
     def _dedup_key(
@@ -248,7 +294,14 @@ class ProactivePlanRunner:
         if kind == "threshold_warning":
             budget = (payload.get("budget_status") or {}).get("budget") or {}
             bid = budget.get("$id") or budget.get("id") or budget.get("name")
-            return f"threshold_warning:{bid}" if bid else None
+            if not bid:
+                return None
+            status = payload.get("budget_status") or {}
+            level = "hard" if status.get("hard_limit") else "warn"
+            day = (now_utc or datetime.now(timezone.utc)).date().isoformat()
+            # Day-scoped so a still-over-budget category warns at most
+            # once per level per day, not every five minutes.
+            return f"threshold_warning:{bid}:{level}:{day}"
         if kind == "goal_celebration":
             goal = payload.get("goal") or {}
             gid = goal.get("$id") or goal.get("id") or goal.get("name")
@@ -259,7 +312,8 @@ class ProactivePlanRunner:
             iso_year, iso_week, _ = now_utc.astimezone(timezone.utc).isocalendar()
             return f"weekly_review:{iso_year}-W{iso_week:02d}"
         if kind == "random_checkin":
-            return None
+            # Only one check-in may be in flight at a time.
+            return "random_checkin"
         return None
 
     @staticmethod

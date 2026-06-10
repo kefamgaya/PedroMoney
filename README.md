@@ -125,7 +125,7 @@ Telegram (aiogram) ──► FastAPI Webhook ──► Orchestrator ──► To
 | `get_weekly_summary` | This week's summary with budgets & goals |
 | `compare_period_summary` | Compare period vs previous matching period |
 | `get_spending_anomalies` | Detect category spikes, merchant jumps, duplicate charges |
-| `get_cashflow_forecast` | Project balance from 14-day trailing average expense |
+| `get_cashflow_forecast` | Project balance from 14-day trailing average expense + scheduled recurring income |
 
 ### Categories
 | Tool | Description |
@@ -252,7 +252,7 @@ Pedro runs a background scheduler that sends random check-ins, budget warnings, 
 |-------------|---------|-------------|
 | `random_checkin` | Random interval | LLM-generated check-in with recent context |
 | `threshold_warning` | Budget crossed 75%/100% | Alert when budget is near or over limit |
-| `goal_celebcation` | Goal completed | Congratulatory message |
+| `goal_celebration` | Goal completed | Congratulatory message |
 | `weekly_review` | Every Sunday | Aggregated weekly summary |
 
 ---
@@ -264,7 +264,7 @@ Pedro runs a background scheduler that sends random check-ins, budget warnings, 
 | **Multi-tool planning** | Router returns up to 3 steps; placeholders resolve inter-step references |
 | **Correction learning** | Merchant→category corrections stored; auto-applied on future matching entries |
 | **Anomaly detection** | Category spikes (2x baseline), merchant jumps (1.5x avg), duplicate charges (same day/amount/merchant) |
-| **Cashflow forecasting** | 14-day trailing average daily expense × N days |
+| **Cashflow forecasting** | 14-day trailing average daily expense × N days, plus scheduled recurring income |
 | **Account reconciliation** | Adjust opening balance by delta between computed and actual balance |
 | **Comparative reports** | Same-span previous period comparison with deltas |
 | **Confirmation gates** | All destructive operations require explicit yes/no |

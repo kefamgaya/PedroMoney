@@ -61,6 +61,7 @@ SCHEMAS: list[CollectionSchema] = [
             Attribute("roastLevel", "integer", default=3),
             Attribute("proactiveMessages", "boolean", default=True),
             Attribute("checkinFrequency", "string", size=16, default="medium"),
+            Attribute("maxProactivePerDay", "integer", default=4),
             Attribute("quietHoursStart", "string", size=8, default="22:00"),
             Attribute("quietHoursEnd", "string", size=8, default="08:00"),
             Attribute("dailyDigestTime", "string", size=8, default="20:30"),

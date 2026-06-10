@@ -35,8 +35,6 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     app_env: str = "development"
 
-    webhook_path: str = "/telegram/webhook"
-
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import json
 from datetime import datetime, timezone
@@ -32,12 +33,15 @@ def _now() -> str:
 
 
 async def _call(method, *args: Any, **kwargs: Any) -> Any:
-    """Call an Appwrite SDK method, awaiting if it returns a coroutine.
+    """Call an Appwrite SDK method without blocking the event loop.
 
     The SDK has gone back and forth between sync and async across
-    versions; this shim lets one caller work with both shapes.
+    versions; async methods are awaited directly, sync ones are run in
+    a worker thread so HTTP round trips don't stall the loop.
     """
-    result = method(*args, **kwargs)
+    if inspect.iscoroutinefunction(method):
+        return await method(*args, **kwargs)
+    result = await asyncio.to_thread(method, *args, **kwargs)
     if inspect.isawaitable(result):
         result = await result
     return result
@@ -118,6 +122,43 @@ class _BaseRepo:
         )
         return [_to_dict(d) for d in _extract_docs(result)]
 
+    # Appwrite returns at most 25 documents unless an explicit limit is
+    # given, and caps each page anyway — anything that aggregates money
+    # must paginate or the math silently truncates.
+    PAGE_SIZE = 100
+
+    async def list_all(self, queries: list | None = None) -> list[dict[str, Any]]:
+        from appwrite.query import Query
+
+        base = list(queries or [])
+        out: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        cursor: str | None = None
+        while True:
+            page_queries = [*base, Query.limit(self.PAGE_SIZE)]
+            if cursor is not None:
+                page_queries.append(Query.cursor_after(cursor))
+            result = await _call(
+                self._db.list_documents,
+                database_id=self._db_id,
+                collection_id=self.collection_id,
+                queries=page_queries,
+            )
+            docs = [_to_dict(d) for d in _extract_docs(result)]
+            new_docs = [d for d in docs if d.get("$id") not in seen_ids]
+            for d in new_docs:
+                doc_id = d.get("$id")
+                if doc_id is not None:
+                    seen_ids.add(doc_id)
+            out.extend(new_docs)
+            if len(docs) < self.PAGE_SIZE or not new_docs:
+                break
+            last_id = docs[-1].get("$id")
+            if not last_id:
+                break
+            cursor = last_id
+        return out
+
     async def update(self, document_id: str, data: dict[str, Any]) -> dict[str, Any]:
         result = await _call(
             self._db.update_document,
@@ -192,7 +233,7 @@ class TransactionsRepository(_BaseRepo):
     ) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(
+        return await self.list_all(
             queries=[
                 Query.greater_than_equal("date", start_iso),
                 Query.less_than_equal("date", end_iso),
@@ -205,7 +246,7 @@ class TransactionsRepository(_BaseRepo):
     ) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(
+        return await self.list_all(
             queries=[
                 Query.equal("categoryId", category_id),
                 Query.greater_than_equal("date", start_iso),
@@ -225,12 +266,17 @@ class TransactionsRepository(_BaseRepo):
     async def list_until(self, end_iso: str) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(
+        return await self.list_all(
             queries=[
                 Query.less_than_equal("date", end_iso),
                 Query.order_desc("date"),
             ]
         )
+
+    async def list_all_transactions(self) -> list[dict[str, Any]]:
+        from appwrite.query import Query
+
+        return await self.list_all(queries=[Query.order_desc("date")])
 
 
 class ExpensesRepository(_BaseRepo):
@@ -247,7 +293,7 @@ class AccountsRepository(_BaseRepo):
     async def list_active(self) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(queries=[Query.equal("status", "active")])
+        return await self.list_all(queries=[Query.equal("status", "active")])
 
     async def get_default(self) -> dict[str, Any] | None:
         from appwrite.query import Query
@@ -318,7 +364,7 @@ class BudgetsRepository(_BaseRepo):
     async def list_active(self) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(queries=[Query.equal("status", "active")])
+        return await self.list_all(queries=[Query.equal("status", "active")])
 
 
 class GoalsRepository(_BaseRepo):
@@ -327,7 +373,7 @@ class GoalsRepository(_BaseRepo):
     async def list_active(self) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(queries=[Query.equal("status", "active")])
+        return await self.list_all(queries=[Query.equal("status", "active")])
 
 
 class RecurringPaymentsRepository(_BaseRepo):
@@ -336,12 +382,12 @@ class RecurringPaymentsRepository(_BaseRepo):
     async def list_active(self) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(queries=[Query.equal("status", "active")])
+        return await self.list_all(queries=[Query.equal("status", "active")])
 
     async def list_due(self, now_iso: str) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(
+        return await self.list_all(
             queries=[
                 Query.equal("status", "active"),
                 Query.less_than_equal("nextDueDate", now_iso),
@@ -371,7 +417,7 @@ class ScheduledMessagesRepository(_BaseRepo):
     async def list_due(self, now_iso: str) -> list[dict[str, Any]]:
         from appwrite.query import Query
 
-        return await self.list(
+        return await self.list_all(
             queries=[
                 Query.equal("status", "pending"),
                 Query.less_than_equal("scheduledFor", now_iso),

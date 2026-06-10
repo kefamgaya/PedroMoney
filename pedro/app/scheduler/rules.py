@@ -28,6 +28,11 @@ VALID_FREQUENCIES = {"low", "medium", "high"}
 FREQUENCY_MIN_HOURS = {"low": 24, "medium": 12, "high": 6}
 FREQUENCY_MAX_HOURS = {"low": 48, "medium": 24, "high": 12}
 
+# Hard ceiling on proactive messages per local day. The owner can tune it
+# via settings, but Pedro must never turn into a notification firehose.
+DEFAULT_MAX_PER_DAY = 4
+MAX_PER_DAY_CEILING = 20
+
 EVENT_DRIVEN_KINDS = {"threshold_warning", "goal_celebration", "weekly_review"}
 RANDOM_KINDS = {"random_checkin"}
 ALL_KINDS = EVENT_DRIVEN_KINDS | RANDOM_KINDS
@@ -59,6 +64,7 @@ class OwnerSettings:
     tone: str
     checkin_frequency: str
     quiet_hours: QuietHours
+    max_per_day: int = DEFAULT_MAX_PER_DAY
 
 
 def parse_settings(settings: dict[str, Any]) -> OwnerSettings:
@@ -67,7 +73,16 @@ def parse_settings(settings: dict[str, Any]) -> OwnerSettings:
         tone=_normalize_tone(settings.get("tone")),
         checkin_frequency=_coalesce(settings.get("checkinFrequency"), "medium", VALID_FREQUENCIES),
         quiet_hours=QuietHours.from_settings(settings),
+        max_per_day=_parse_max_per_day(settings.get("maxProactivePerDay")),
     )
+
+
+def _parse_max_per_day(value: Any) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_PER_DAY
+    return max(1, min(parsed, MAX_PER_DAY_CEILING))
 
 
 def can_send_kind(

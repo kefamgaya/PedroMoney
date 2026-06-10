@@ -172,6 +172,8 @@ class UpdateSettingsInput(BaseModel):
     roast_level: int | None = Field(default=None, ge=1, le=5)
     proactive_messages: bool | None = None
     tone: str | None = Field(default=None, pattern="^(gentle|bro|roast)$")
+    checkin_frequency: str | None = Field(default=None, pattern="^(low|medium|high)$")
+    max_proactive_per_day: int | None = Field(default=None, ge=1, le=20)
 
 
 class DeleteTransactionInput(BaseModel):
@@ -294,6 +296,42 @@ class GetCashflowForecastInput(BaseModel):
     days: int = Field(default=30, ge=1, le=180)
 
 
+class AccountChoiceNeeded(Exception):
+    """Raised when a transaction needs an account the owner must pick.
+
+    The orchestrator catches this, shows the candidates as a numbered
+    list, and re-runs the tool with the chosen account filled in.
+    """
+
+    def __init__(
+        self,
+        *,
+        field: str,
+        candidates: list[dict[str, Any]],
+        question: str,
+    ) -> None:
+        super().__init__(question)
+        self.field = field
+        self.candidates = candidates
+        self.question = question
+
+
+def _match_account(ref: str, accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Resolve an account reference (document id or name) to candidates.
+
+    Exact id wins, then exact name (case-insensitive), then unique
+    substring of the name.
+    """
+    by_id = [a for a in accounts if a.get("$id") == ref]
+    if by_id:
+        return by_id
+    lowered = ref.strip().lower()
+    exact = [a for a in accounts if str(a.get("name", "")).strip().lower() == lowered]
+    if exact:
+        return exact
+    return [a for a in accounts if lowered in str(a.get("name", "")).lower()]
+
+
 @dataclass
 class Tool:
     name: str
@@ -347,15 +385,72 @@ def build_default_registry(
 ) -> ToolRegistry:
     registry = ToolRegistry()
 
+    async def _resolve_account_refs(
+        payload: AddTransactionInput,
+    ) -> tuple[str | None, str | None]:
+        """Turn account references (ids or names) into real account ids.
+
+        Expenses/income with no account fall through to the default
+        account ("pick one"). Transfers must end up with a concrete
+        destination — if it's missing or ambiguous, AccountChoiceNeeded
+        makes the orchestrator ask the owner ("ask").
+        """
+        if accounts_service is None:
+            return payload.account_id, payload.destination_account_id
+
+        accounts = await accounts_service.list_accounts()
+        source_id = payload.account_id
+        if source_id:
+            matches = _match_account(source_id, accounts)
+            if len(matches) == 1:
+                source_id = matches[0]["$id"]
+            elif accounts:
+                raise AccountChoiceNeeded(
+                    field="account_id",
+                    candidates=accounts,
+                    question="Which account did this come from?",
+                )
+            else:
+                # No accounts exist yet — let the default-account logic
+                # create the wallet instead of storing a dangling id.
+                source_id = None
+
+        if payload.type != "transfer":
+            return source_id, payload.destination_account_id
+
+        if source_id is None:
+            # Resolve the implicit source to the current default so it
+            # isn't offered as its own transfer destination.
+            default = await accounts_service._repo.get_default()
+            if default:
+                source_id = default.get("$id")
+
+        destinations = [a for a in accounts if a.get("$id") != source_id]
+        if not destinations:
+            raise ValueError(
+                "a transfer needs a second account — say 'create account ...' first"
+            )
+        dest_id = payload.destination_account_id
+        if dest_id:
+            matches = _match_account(dest_id, destinations)
+            if len(matches) == 1:
+                return source_id, matches[0]["$id"]
+        raise AccountChoiceNeeded(
+            field="destination_account_id",
+            candidates=destinations,
+            question="Which account should receive it?",
+        )
+
     async def add_transaction(payload: AddTransactionInput) -> dict:
         from pedro.app.finance.schemas import TransactionCreate, TransactionSource, TransactionType
 
+        account_id, destination_account_id = await _resolve_account_refs(payload)
         return await transactions_service.add(
             TransactionCreate(
                 type=TransactionType(payload.type),
                 amount=payload.amount,
-                account_id=payload.account_id,
-                destination_account_id=payload.destination_account_id,
+                account_id=account_id,
+                destination_account_id=destination_account_id,
                 category=payload.category,
                 currency=payload.currency,
                 date=payload.date,
@@ -434,7 +529,18 @@ def build_default_registry(
             merged["proactiveMessages"] = payload.proactive_messages
         if payload.tone is not None:
             merged["tone"] = payload.tone
-        return await settings_service.upsert_default(merged)
+        if payload.checkin_frequency is not None:
+            merged["checkinFrequency"] = payload.checkin_frequency
+        if payload.max_proactive_per_day is not None:
+            merged["maxProactivePerDay"] = payload.max_proactive_per_day
+        try:
+            return await settings_service.upsert_default(merged)
+        except Exception as exc:
+            # Older deployments may not have the attribute yet.
+            if "Unknown attribute" in str(exc) and "maxProactivePerDay" in merged:
+                merged.pop("maxProactivePerDay", None)
+                return await settings_service.upsert_default(merged)
+            raise
 
     async def update_owner_profile(payload: UpdateOwnerProfileInput) -> dict:
         if owner_profile_repo is None:
@@ -698,7 +804,12 @@ def build_default_registry(
     registry.register(
         Tool(
             name="add_transaction",
-            description="Log an expense, income, transfer, or adjustment.",
+            description=(
+                "Log an expense, income, transfer, or adjustment. "
+                "account_id/destination_account_id accept an account id or name; "
+                "omit account_id to use the default account. Transfers need a "
+                "destination — omit it if unstated and the owner will be asked."
+            ),
             input_model=AddTransactionInput,
             handler=add_transaction,
         )
@@ -778,7 +889,11 @@ def build_default_registry(
     registry.register(
         Tool(
             name="update_settings",
-            description="Update tone, roast level, or proactive message preferences.",
+            description=(
+                "Update tone, roast level, or proactive message preferences: "
+                "enable/disable proactive messages, check-in frequency "
+                "(low|medium|high), and max proactive messages per day."
+            ),
             input_model=UpdateSettingsInput,
             handler=update_settings,
         )

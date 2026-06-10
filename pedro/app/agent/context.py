@@ -276,6 +276,20 @@ class Memory:
                 expires_at=expires_at,
                 chat_id=self._chat_id,
             )
+            if self._repo is not None:
+                # Durable backup in Appwrite — the vector store can be
+                # rebuilt/wiped without losing explicitly remembered facts.
+                try:
+                    await self._repo.create(
+                        {
+                            "kind": kind,
+                            "content": content,
+                            "importance": importance,
+                            "createdAt": _now(),
+                        }
+                    )
+                except Exception:
+                    pass
             return {
                 "$id": mem_id,
                 "kind": kind,
@@ -322,4 +336,13 @@ class EventLogger:
         }
         if update_id is not None:
             data["updateId"] = update_id
+            # The webhook creates a claim row with a deterministic id
+            # before processing; fill it in rather than adding a second
+            # row for the same update.
+            from pedro.app.telegram.idempotency import claim_document_id
+
+            try:
+                return await self._repo.update(claim_document_id(update_id), data)
+            except Exception:
+                pass
         return await self._repo.create(data)

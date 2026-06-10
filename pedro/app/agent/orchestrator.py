@@ -1,6 +1,8 @@
+import json
+import re
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
-import re
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -17,13 +19,26 @@ from pedro.app.agent.safety import (
     validate_financial_policy,
 )
 from pedro.app.agent.tool_router import RouterDecision, ToolRouter
-from pedro.app.agent.tools import ToolRegistry
+from pedro.app.agent.tools import AccountChoiceNeeded, ToolRegistry
 from pedro.app.logging_config import get_logger
 
 if TYPE_CHECKING:
     from pedro.app.agent.memory_extractor import MemoryExtractor
 
 log = get_logger("pedro.agent")
+
+# Exchanges (user + assistant turns) kept in process memory for context.
+TURN_BUFFER_SIZE = 20
+
+# Destructive tools that must never run without an explicit owner yes/no.
+DESTRUCTIVE_TOOLS = {
+    "delete_transaction",
+    "delete_goal",
+    "delete_recurring_payment",
+    "delete_budget",
+    "delete_account",
+    "delete_correction_rule",
+}
 
 
 @dataclass
@@ -61,18 +76,28 @@ class Orchestrator:
         self._llm = llm
         self._extractor = memory_extractor
         self._pending_action: dict[str, Any] | None = None
+        # In-process short-term memory. The vector store is the durable
+        # layer, but a fetch miss there must never make message 2 forget
+        # message 1 — every exchange lands here first.
+        self._turn_buffer: deque[dict] = deque(maxlen=TURN_BUFFER_SIZE)
 
     async def handle(self, text: str, *, update_id: str | None = None) -> AgentResponse:
         normalized = text.strip()
         if not normalized:
             return AgentResponse(text="", intent=Intent.UNKNOWN)
+        response = await self._handle_message(normalized, update_id=update_id)
+        await self._remember_exchange(normalized, response, update_id=update_id)
+        return response
 
+    async def _handle_message(
+        self, normalized: str, *, update_id: str | None = None
+    ) -> AgentResponse:
         pending = await self._consume_pending_action(normalized)
         if pending is not None:
             return pending
 
         context = await self._context.load()
-        recent_turns = list(context.recent_turns)
+        recent_turns = self._merged_recent_turns(context.recent_turns)
 
         memories: list[dict] = []
         try:
@@ -101,7 +126,7 @@ class Orchestrator:
                 intent_label = self._intent_for_tool(step_name)
 
                 # Confirmation gate for destructive operations
-                if step_name in {"delete_transaction", "delete_goal", "delete_recurring_payment"}:
+                if step_name in DESTRUCTIVE_TOOLS:
                     formatter = _TOOL_TO_FORMATTER.get(step_name)
                     self._pending_action = {
                         "tool_name": step_name,
@@ -117,13 +142,28 @@ class Orchestrator:
 
                 try:
                     result = await self._safe_call(step_name, step_args)
+                except AccountChoiceNeeded as need:
+                    self._pending_action = {
+                        "mode": "pick_account",
+                        "tool_name": step_name,
+                        "payload": step_args,
+                        "field": need.field,
+                        "candidates": need.candidates,
+                        "intent": self._safe_intent(intent_label),
+                        "formatter": _TOOL_TO_FORMATTER.get(step_name),
+                    }
+                    return AgentResponse(
+                        text=_account_selection_prompt(need),
+                        intent=self._safe_intent(intent_label),
+                        source="template",
+                    )
                 except Exception as exc:
                     log.error(
                         "tool_call_failed",
                         tool=step_name,
                         error=str(exc),
                     )
-                    base_text = f"That tool failed, bro: {exc}"
+                    base_text = _tool_failure_reply(exc)
                     intent_label = Intent.UNKNOWN.value
                     break
 
@@ -151,6 +191,8 @@ class Orchestrator:
             base_text=base_text or "",
             tool_name=decision.tool_name,
             reason=decision.reason,
+            recent_turns=recent_turns,
+            memories=memories,
         )
 
         await self._persist_event(
@@ -160,21 +202,6 @@ class Orchestrator:
             tool_calls=tool_calls,
             update_id=update_id,
         )
-        await self._store_turns(
-            user_text=normalized,
-            assistant_text=reply,
-            intent_label=intent_label,
-            update_id=update_id,
-        )
-        if self._extractor is not None:
-            try:
-                await self._extractor.extract_and_store(
-                    normalized,
-                    intent=intent_label,
-                    source_event_id=update_id,
-                )
-            except Exception as exc:
-                log.warning("memory_extract_failed", error=str(exc))
 
         source = "llm" if used_llm else "template"
         intent_enum = self._safe_intent(intent_label)
@@ -212,7 +239,6 @@ class Orchestrator:
             "create_budget": Intent.CREATE_BUDGET.value,
             "update_budget": Intent.UPDATE_BUDGET.value,
             "delete_budget": Intent.DELETE_BUDGET.value,
-            "update_goal_progress": Intent.UPDATE_GOAL_PROGRESS.value,
             "create_category": Intent.CREATE_CATEGORY.value,
             "list_categories": Intent.LIST_CATEGORIES.value,
             "delete_account": Intent.DELETE_ACCOUNT.value,
@@ -224,7 +250,6 @@ class Orchestrator:
             "get_account_balances": Intent.ACCOUNT_BALANCES.value,
             "reconcile_account": Intent.RECONCILE_ACCOUNT.value,
             "update_settings": Intent.UPDATE_SETTINGS.value,
-            "remember_fact": Intent.STORE_MEMORY.value,
         }
         return mapping.get(tool_name, Intent.UNKNOWN.value)
 
@@ -234,6 +259,61 @@ class Orchestrator:
             return Intent(label)
         except ValueError:
             return Intent.UNKNOWN
+
+    def _merged_recent_turns(self, persisted: list[dict]) -> list[dict]:
+        """Conversation history for this message, oldest first.
+
+        The in-process buffer is authoritative once warm; it's seeded from
+        the vector store on the first message so context survives restarts.
+        """
+        if not self._turn_buffer and persisted:
+            for turn in persisted[-TURN_BUFFER_SIZE:]:
+                self._turn_buffer.append(dict(turn))
+        return list(self._turn_buffer)
+
+    async def _remember_exchange(
+        self,
+        user_text: str,
+        response: AgentResponse,
+        *,
+        update_id: str | None = None,
+    ) -> None:
+        """Record this exchange everywhere conversation memory lives.
+
+        Runs for every reply — including confirmation prompts and account
+        picks — so a follow-up message always sees what was just said.
+        """
+        if not response.text:
+            return
+        intent_label = response.intent.value
+        now = datetime.now(timezone.utc).isoformat()
+        self._turn_buffer.append(
+            {"role": "user", "content": user_text, "intent": intent_label, "created_at": now}
+        )
+        self._turn_buffer.append(
+            {
+                "role": "assistant",
+                "content": response.text,
+                "intent": intent_label,
+                "created_at": now,
+            }
+        )
+        await self._store_turns(
+            user_text=user_text,
+            assistant_text=response.text,
+            intent_label=intent_label,
+            update_id=update_id,
+        )
+        if self._extractor is not None and not _is_trivial_message(user_text):
+            try:
+                await self._extractor.extract_and_store(
+                    user_text,
+                    intent=intent_label,
+                    source_event_id=update_id,
+                    store_turn=False,
+                )
+            except Exception as exc:
+                log.warning("memory_extract_failed", error=str(exc))
 
     async def _safe_call(self, name: str, args: dict) -> dict:
         return await self._tools.call(name, args)
@@ -259,6 +339,8 @@ class Orchestrator:
         base_text: str,
         tool_name: str | None,
         reason: str,
+        recent_turns: list[dict] | None = None,
+        memories: list[dict] | None = None,
     ) -> tuple[str, bool]:
         if self._llm is None:
             return self._template_reply(
@@ -287,6 +369,23 @@ class Orchestrator:
                     "\n\nTool result (use these values exactly):\n"
                     + json.dumps(tool_result, indent=2, default=str)
                 )
+
+            if recent_turns:
+                convo = "\n".join(
+                    f"{(t.get('role') or 'user').upper()}: {t.get('content', '')}"
+                    for t in recent_turns[-8:]
+                )
+                user_content += (
+                    "\n\nRecent conversation (oldest first) — keep continuity with it "
+                    "and resolve references like 'that' or 'the last one' from here:\n"
+                    + convo
+                )
+            if memories:
+                mem_block = "\n".join(
+                    f"- {m.get('content', '')}" for m in memories[:5] if m.get("content")
+                )
+                if mem_block:
+                    user_content += "\n\nRelevant things you know about the owner:\n" + mem_block
 
             if context.owner:
                 owner_lines = []
@@ -353,8 +452,9 @@ class Orchestrator:
         text = enforce_never_target(text)
         issues = validate_financial_policy(text)
         if issues:
+            # Soft flags (e.g. investment chatter) are logged for review;
+            # hard phrases were already stripped by sanitize().
             log.warning("policy_issues", issues=issues)
-            return "[policy check] " + text
         return text
 
     async def _persist_event(
@@ -405,6 +505,44 @@ class Orchestrator:
         if self._pending_action is None:
             return None
         mode = self._pending_action.get("mode")
+        if mode == "pick_account":
+            if _is_confirm_no(text):
+                self._pending_action = None
+                return AgentResponse(
+                    text="Cool, I canceled that, bro.",
+                    intent=Intent.UNKNOWN,
+                    source="template",
+                )
+            choice = _select_account_candidate(text, self._pending_action.get("candidates", []))
+            if choice is None:
+                # Owner moved on — drop the pending transaction and
+                # process this message normally.
+                self._pending_action = None
+                return None
+            pending = self._pending_action
+            self._pending_action = None
+            payload = {**pending["payload"], pending["field"]: choice["$id"]}
+            try:
+                result = await self._safe_call(pending["tool_name"], payload)
+            except Exception as exc:
+                log.error(
+                    "pending_account_pick_failed",
+                    tool_name=pending["tool_name"],
+                    error=str(exc),
+                )
+                return AgentResponse(
+                    text=_tool_failure_reply(exc),
+                    intent=pending["intent"],
+                    source="template",
+                )
+            formatter = _FORMATTERS_BY_NAME.get(pending.get("formatter") or "", _format_default)
+            return AgentResponse(
+                text=formatter(result) if result else "Done.",
+                intent=pending["intent"],
+                tool_calls=[{"name": pending["tool_name"], "args": payload}],
+                tool_results=[{"name": pending["tool_name"], "result": result}],
+                source="template",
+            )
         if mode == "pick_transaction":
             if _is_confirm_no(text):
                 self._pending_action = None
@@ -415,11 +553,11 @@ class Orchestrator:
                 )
             choice = _select_transaction_candidate(text, self._pending_action.get("candidates", []))
             if choice is None:
-                return AgentResponse(
-                    text="Reply with the match number or the transaction id, bro.",
-                    intent=self._pending_action.get("intent", Intent.UNKNOWN),
-                    source="template",
-                )
+                # Anything that isn't a candidate number/id means the owner
+                # moved on — drop the pending pick so it can't fire later,
+                # then process this message normally.
+                self._pending_action = None
+                return None
             pending = self._pending_action
             self._pending_action = None
             next_tool = pending.get("next_tool")
@@ -461,6 +599,10 @@ class Orchestrator:
                 source="template",
             )
         if not _is_confirm_yes(text):
+            # The owner replied with something else entirely — treat it as
+            # an implicit cancel. Keeping the pending action alive would let
+            # an unrelated "yes" much later fire a stale delete.
+            self._pending_action = None
             return None
         pending = self._pending_action
         self._pending_action = None
@@ -471,7 +613,7 @@ class Orchestrator:
                 "pending_action_failed", tool_name=pending["tool_name"], error=str(exc)
             )
             return AgentResponse(
-                text=f"I couldn't finish that delete: {exc}",
+                text=_tool_failure_reply(exc),
                 intent=pending["intent"],
                 source="template",
             )
@@ -621,6 +763,39 @@ def _extract_transaction_update_payload(text: str) -> dict[str, Any]:
     return payload
 
 
+def _account_selection_prompt(need: AccountChoiceNeeded) -> str:
+    lines = [f"{need.question} Reply with the number or the account name, bro:"]
+    for idx, account in enumerate(need.candidates, start=1):
+        name = account.get("name", "Account")
+        kind = account.get("type", "")
+        currency = account.get("currency", "TZS")
+        kind_text = f" ({kind}, {currency})" if kind else f" ({currency})"
+        lines.append(f"{idx}. {name}{kind_text}")
+    return "\n".join(lines)
+
+
+def _select_account_candidate(text: str, candidates: list[dict]) -> dict | None:
+    lowered = text.strip().lower()
+    if lowered.isdigit():
+        idx = int(lowered) - 1
+        if 0 <= idx < len(candidates):
+            return candidates[idx]
+        return None
+    for account in candidates:
+        if lowered == str(account.get("$id", "")).lower():
+            return account
+    exact = [
+        a for a in candidates
+        if str(a.get("name", "")).strip().lower() == lowered
+    ]
+    if len(exact) == 1:
+        return exact[0]
+    partial = [a for a in candidates if lowered in str(a.get("name", "")).lower()]
+    if len(partial) == 1:
+        return partial[0]
+    return None
+
+
 def _select_transaction_candidate(text: str, candidates: list[dict]) -> dict | None:
     lowered = text.strip().lower()
     if lowered.isdigit():
@@ -680,6 +855,27 @@ def _resolve_plan_ref(ref: str, prior_results: list[dict]) -> Any:
     return current
 
 
+def _tool_failure_reply(exc: Exception) -> str:
+    """User-facing failure text. Only domain errors carry their message —
+    anything else stays generic so internals don't leak into chat."""
+    from pedro.app.finance.categories import CategoryNotFoundError
+    from pydantic import ValidationError
+
+    if isinstance(exc, CategoryNotFoundError):
+        return (
+            f"{exc} — say 'list categories' to see what exists, "
+            "or ask me to create it."
+        )
+    if isinstance(exc, ValueError) and not isinstance(exc, ValidationError):
+        return f"Can't do that one, bro: {exc}"
+    if isinstance(exc, ValidationError):
+        missing = ", ".join(
+            str(e.get("loc", ["?"])[0]) for e in exc.errors()[:3]
+        )
+        return f"I'm missing or got invalid details for: {missing}. Give me those and I'll retry."
+    return "That action failed on my end, bro. Try again in a sec."
+
+
 def _format_default(result: dict | None) -> str:
     if not result:
         return "Done."
@@ -703,12 +899,12 @@ def _bro_fallback_reply(text: str) -> str:
             "anything about your money. Just tell me what you spent or earned."
         )
     if "hi" in lowered or "hello" in lowered or "hey" in lowered:
-        return "Yo bro. Tell me what you spent, what came in, or what bill just hit."
+        return "Yo bro. What's good? I'm here for whatever — money stuff or just life."
     if "thanks" in lowered or "thank you" in lowered:
-        return "Anytime, bro. Drop the next expense when it hits so I can track it."
+        return "Anytime, bro. I got you."
     if "lol" in lowered or "haha" in lowered or "😂" in text:
-        return "Lol. Money is still watching though. What did that laugh cost us today?"
-    return "Noted. Tell me what you spent, what came in, or if you want a budget check."
+        return "Lol, love that. What's up?"
+    return "Noted, bro. Anything you need from me — money or otherwise?"
 
 
 def _normalize_tone(value: Any) -> str:
@@ -717,6 +913,19 @@ def _normalize_tone(value: Any) -> str:
     if value in {"gentle", "bro", "roast"}:
         return str(value)
     return "bro"
+
+
+def _is_trivial_message(text: str) -> bool:
+    """Confirmations and pick-replies carry no durable facts — don't spend
+    an LLM extraction call on them."""
+    lowered = text.strip().lower()
+    return (
+        lowered.isdigit()
+        or lowered in {
+            "yes", "y", "no", "n", "ok", "okay", "confirm", "cancel",
+            "do it", "proceed", "stop", "dont", "don't", "thanks", "thank you",
+        }
+    )
 
 
 def _is_confirm_yes(text: str) -> bool:
@@ -799,6 +1008,3 @@ _TOOL_TO_FORMATTER: dict[str, str] = {
     "delete_goal": "delete_goal",
     "delete_recurring_payment": "delete_recurring_payment",
 }
-
-
-import json  # noqa: E402

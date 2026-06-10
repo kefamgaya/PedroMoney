@@ -66,11 +66,19 @@ def extract_transaction(
 
 
 def _parse_amount(text: str) -> int | None:
-    match = re.search(r"(\d+(?:\.\d+)?)\s*([kKmMbB]?)\b", text)
-    if not match:
+    matches = re.findall(r"(\d+(?:\.\d+)?)\s*([kKmMbB]?)\b", text)
+    if not matches:
         return None
-    value = float(match.group(1))
-    suffix = match.group(2).lower()
+    # "bought 2 pizzas for 15k" — the suffixed number is the money; with
+    # no suffix anywhere, the largest number beats counts like "3 beers".
+    suffixed = [m for m in matches if m[1]]
+    candidates = suffixed or matches
+    return max(_amount_value(v, s) for v, s in candidates)
+
+
+def _amount_value(raw: str, suffix: str) -> int:
+    value = float(raw)
+    suffix = suffix.lower()
     if suffix == "k":
         return int(value * 1_000)
     if suffix == "m":

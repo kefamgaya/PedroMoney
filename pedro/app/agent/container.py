@@ -51,13 +51,19 @@ log = get_logger("pedro.container")
 
 
 class _WeeklyReportProxy:
-    def __init__(self, tx_repo, budget_service, goal_service) -> None:
+    def __init__(
+        self, tx_repo, budget_service, goal_service, *, accounts_repo=None, recurring_repo=None
+    ) -> None:
         self._tx = tx_repo
         self._b = budget_service
         self._g = goal_service
+        self._accounts_repo = accounts_repo
+        self._recurring_repo = recurring_repo
 
     async def weekly_summary(self) -> dict:
-        return await weekly_summary(self._tx, self._b, self._g)
+        return await weekly_summary(
+            self._tx, self._b, self._g, accounts_repo=self._accounts_repo
+        )
 
     async def period_summary(
         self,
@@ -79,6 +85,7 @@ class _WeeklyReportProxy:
             start_date=start_date,
             end_date=end_date,
             today=today,
+            accounts_repo=self._accounts_repo,
         )
 
     async def compare_periods(
@@ -101,6 +108,7 @@ class _WeeklyReportProxy:
             start_date=start_date,
             end_date=end_date,
             today=today,
+            accounts_repo=self._accounts_repo,
         )
 
     async def spending_anomalies(
@@ -137,6 +145,8 @@ class _WeeklyReportProxy:
             self._g,
             days=days,
             today=today,
+            accounts_repo=self._accounts_repo,
+            recurring_repo=self._recurring_repo,
         )
 
 
@@ -231,10 +241,24 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
     )
     budget_service = BudgetsService(budget_repo, tx_repo, cats, db_id)
     goal_service = GoalsService(goal_repo, db_id)
-    rp_service = RecurringPaymentsService(rp_repo, tx_repo, cats, db_id)
-    report_service = _WeeklyReportProxy(tx_repo, budget_service, goal_service)
+    rp_service = RecurringPaymentsService(
+        rp_repo, tx_repo, cats, db_id, transactions_service=tx_service
+    )
+    report_service = _WeeklyReportProxy(
+        tx_repo,
+        budget_service,
+        goal_service,
+        accounts_repo=account_repo,
+        recurring_repo=rp_repo,
+    )
 
-    tools_memory = Memory(repo=memories_repo, chat_id=chat_id)
+    if llm is None:
+        llm = build_llm()
+
+    memory_store = build_memory_store(llm)
+    # One memory facade for both the remember_fact tool and recall — facts
+    # written without the vector store would never be found by recall.
+    memory = Memory(repo=memories_repo, store=memory_store, chat_id=chat_id)
     registry = build_default_registry(
         transactions_service=tx_service,
         budgets_service=budget_service,
@@ -247,14 +271,9 @@ def build_orchestrator(llm: LLMClient | None = None) -> Orchestrator:
         recurring_payments_service=rp_service,
         correction_rules_service=correction_rules_service,
         categories_service=cats,
-        memory=tools_memory,
+        memory=memory,
     )
 
-    if llm is None:
-        llm = build_llm()
-
-    memory_store = build_memory_store(llm)
-    memory = Memory(repo=memories_repo, store=memory_store, chat_id=chat_id)
     event_logger = EventLogger(events_repo)
     extractor = build_memory_extractor(llm, memory_store, chat_id=chat_id)
 
@@ -345,13 +364,11 @@ def build_scheduler_engine(
     tx_repo = TransactionsRepository(db, db_id)
     budget_repo = BudgetsRepository(db, db_id)
     goal_repo = GoalsRepository(db, db_id)
-    rp_repo = RecurringPaymentsRepository(db, db_id)
     owner_repo = OwnerProfileRepository(db, db_id)
     memories_repo = MemoriesRepository(db, db_id)
     events_repo = ConversationEventsRepository(db, db_id)
     budget_service = BudgetsService(budget_repo, tx_repo, cats, db_id)
     goal_service = GoalsService(goal_repo, db_id)
-    rp_service = RecurringPaymentsService(rp_repo, tx_repo, cats, db_id)
 
     plan_runner = ProactivePlanRunner(
         scheduled_repo=repo,
@@ -364,20 +381,21 @@ def build_scheduler_engine(
         events_repo=events_repo,
     )
 
-    def _settings_provider() -> dict[str, Any]:
-        import asyncio
-
+    async def _settings_provider() -> dict[str, Any]:
+        """Owner settings + timezone for dispatch-time decisions
+        (quiet hours, tone)."""
+        merged: dict[str, Any] = {}
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                return {}
-        except RuntimeError:
-            pass
+            merged.update(await settings_repo.get_default() or {})
+        except Exception as exc:
+            log.warning("scheduler.settings_load_failed", error=str(exc))
         try:
-            doc = asyncio.run(settings_repo.get_default())
-            return doc or {}
-        except Exception:
-            return {}
+            owner = await owner_repo.get_by_chat_id(str(owner_chat_id))
+            if owner and owner.get("timezone"):
+                merged["owner"] = {"timezone": owner["timezone"]}
+        except Exception as exc:
+            log.warning("scheduler.owner_load_failed", error=str(exc))
+        return merged
 
     dispatcher = MessageDispatcher(
         bot=bot,

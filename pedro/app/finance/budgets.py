@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from typing import Any
 
 from pedro.app.appwrite.repositories import BudgetsRepository, TransactionsRepository, write_audit_log
@@ -43,13 +43,22 @@ class BudgetsService:
 
     async def get_status(self, budget_id: str) -> dict[str, Any]:
         budget = await self._repo.get(budget_id)
+        return await self._status_for(budget)
+
+    async def _status_for(self, budget: dict[str, Any]) -> dict[str, Any]:
         start = _parse_date(budget["periodStart"])
         end = _parse_date(budget["periodEnd"])
-        txs = await self._tx.list_in_range(start.isoformat(), end.isoformat())
+        txs = await self._tx.list_in_range(
+            datetime.combine(start, time.min).isoformat(),
+            datetime.combine(end, time.max).isoformat(),
+        )
+        budget_currency = budget.get("currency") or "TZS"
         spent = sum(
             int(t["amount"])
             for t in txs
-            if t.get("categoryId") == budget["categoryId"] and t.get("type") == "expense"
+            if t.get("categoryId") == budget["categoryId"]
+            and t.get("type") == "expense"
+            and (t.get("currency") or "TZS") == budget_currency
         )
         amount = int(budget["amount"])
         remaining = amount - spent
@@ -67,7 +76,7 @@ class BudgetsService:
 
     async def get_statuses_for_active(self) -> list[dict[str, Any]]:
         active = await self._repo.list_active()
-        return [await self.get_status(b["$id"]) for b in active]
+        return [await self._status_for(b) for b in active]
 
     async def update(self, budget_id: str, *, name: str | None = None, amount: int | None = None, status: str | None = None) -> dict:
         changes: dict[str, Any] = {}

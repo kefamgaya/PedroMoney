@@ -12,6 +12,7 @@ async def weekly_summary(
     goals_service: GoalsService,
     *,
     today: date | None = None,
+    accounts_repo=None,
 ) -> dict:
     return await period_summary(
         transactions_repo,
@@ -19,7 +20,36 @@ async def weekly_summary(
         goals_service,
         period="week",
         today=today,
+        accounts_repo=accounts_repo,
     )
+
+
+async def _opening_balance_total(accounts_repo) -> int:
+    """Sum of active accounts' opening balances; 0 when accounts are not wired."""
+    if accounts_repo is None:
+        return 0
+    try:
+        accounts = await accounts_repo.list_active()
+    except Exception:
+        return 0
+    return sum(int(a.get("openingBalance", 0)) for a in accounts)
+
+
+def _ledger_balance(txs: list[dict]) -> int:
+    """Net effect of income, expense, and adjustment rows.
+
+    Transfers move money between tracked accounts, so they net to zero
+    for the overall balance and are deliberately excluded here.
+    """
+    total = 0
+    for t in txs:
+        amount = int(t.get("amount", 0))
+        tx_type = t.get("type")
+        if tx_type in {"income", "adjustment"}:
+            total += amount
+        elif tx_type == "expense":
+            total -= amount
+    return total
 
 
 async def period_summary(
@@ -32,6 +62,7 @@ async def period_summary(
     start_date: date | None = None,
     end_date: date | None = None,
     today: date | None = None,
+    accounts_repo=None,
 ) -> dict:
     today = today or date.today()
     start, end, label, period_token = _period_bounds(
@@ -46,11 +77,7 @@ async def period_summary(
 
     total_spent = sum(int(t["amount"]) for t in txs if t.get("type") == "expense")
     total_income = sum(int(t["amount"]) for t in txs if t.get("type") == "income")
-    closing_balance = sum(
-        int(t["amount"]) if t.get("type") == "income" else -int(t["amount"])
-        for t in closing_txs
-        if t.get("type") in {"income", "expense"}
-    )
+    closing_balance = await _opening_balance_total(accounts_repo) + _ledger_balance(closing_txs)
     by_category: dict[str, int] = defaultdict(int)
     by_day: dict[str, dict[str, int]] = defaultdict(
         lambda: {"transaction_count": 0, "total_spent": 0, "total_income": 0, "net": 0}
@@ -105,6 +132,7 @@ async def compare_periods(
     start_date: date | None = None,
     end_date: date | None = None,
     today: date | None = None,
+    accounts_repo=None,
 ) -> dict:
     today = today or date.today()
     current = await period_summary(
@@ -116,6 +144,7 @@ async def compare_periods(
         start_date=start_date,
         end_date=end_date,
         today=today,
+        accounts_repo=accounts_repo,
     )
     current_start = date.fromisoformat(current["start"])
     current_end = date.fromisoformat(current["end"])
@@ -129,6 +158,7 @@ async def compare_periods(
         start_date=previous_start,
         end_date=previous_end,
         today=today,
+        accounts_repo=accounts_repo,
     )
     return {
         "current": current,
@@ -241,6 +271,9 @@ async def spending_anomalies(
     return {"items": items}
 
 
+TRAILING_WINDOW_DAYS = 14
+
+
 async def cashflow_forecast(
     transactions_repo: TransactionsRepository,
     budgets_service: BudgetsService,
@@ -248,22 +281,20 @@ async def cashflow_forecast(
     *,
     days: int = 30,
     today: date | None = None,
+    accounts_repo=None,
+    recurring_repo=None,
 ) -> dict:
     del budgets_service, goals_service
     today = today or date.today()
-    start = today - timedelta(days=14)
+    start = today - timedelta(days=TRAILING_WINDOW_DAYS - 1)
     recent = await transactions_repo.list_in_range(_range_start_iso(start), _range_end_iso(today))
     future_end = today + timedelta(days=days)
     all_txs = await transactions_repo.list_until(_range_end_iso(today))
-    current_balance = sum(
-        int(t.get("amount", 0)) if t.get("type") == "income" else -int(t.get("amount", 0))
-        for t in all_txs
-        if t.get("type") in {"income", "expense"}
-    )
+    current_balance = await _opening_balance_total(accounts_repo) + _ledger_balance(all_txs)
     expense_total = sum(int(t.get("amount", 0)) for t in recent if t.get("type") == "expense")
-    daily_expense = expense_total // max(1, 15)
+    daily_expense = expense_total // TRAILING_WINDOW_DAYS
     projected_expenses = daily_expense * days
-    projected_income = 0
+    projected_income = await _projected_recurring_income(recurring_repo, today, future_end)
     return {
         "start_balance": current_balance,
         "forecast_days": days,
@@ -273,6 +304,36 @@ async def cashflow_forecast(
         "projected_end_balance": current_balance + projected_income - projected_expenses,
         "window_end": future_end.isoformat(),
     }
+
+
+async def _projected_recurring_income(recurring_repo, today: date, future_end: date) -> int:
+    """Sum scheduled income (salary etc.) due within the forecast window."""
+    if recurring_repo is None:
+        return 0
+    from pedro.app.finance.recurring_payments import _advance_due, _parse_date
+
+    try:
+        active = await recurring_repo.list_active()
+    except Exception:
+        return 0
+    total = 0
+    for rp in active:
+        if rp.get("type") != "income":
+            continue
+        amount = int(rp.get("amount", 0))
+        cycle = rp.get("billingCycle", "monthly")
+        interval = int(rp.get("intervalCount", 1) or 1)
+        due = _parse_date(rp.get("nextDueDate"))
+        occurrences = 0
+        while due is not None and due <= future_end and occurrences < 366:
+            if due > today:
+                total += amount
+            occurrences += 1
+            advanced = _advance_due(due, cycle, interval)
+            if advanced <= due:
+                break
+            due = advanced
+    return total
 
 
 def _period_bounds(
