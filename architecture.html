@@ -4,382 +4,983 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Pedro Architecture</title>
-<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/drawflow@0.0.60/dist/drawflow.min.css">
 <style>
+  :root {
+    --bg-base: #0c1222;
+    --bg-raised: #141c2e;
+    --bg-surface: #1a2438;
+    --bg-hover: #243044;
+    --border: #2d3a52;
+    --border-subtle: #232f44;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --accent: #3b82f6;
+    --accent-muted: rgba(59, 130, 246, 0.15);
+    --purple: #8b5cf6;
+    --green: #10b981;
+    --radius-sm: 6px;
+    --toolbar-h: 52px;
+    --sidebar-w: 380px;
+    --font: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: ui-monospace, Menlo, Consolas, monospace;
+    --tel: #26a5e4;
+    --api: #6b5b95;
+    --agent: #ff6b35;
+    --llm: #f4a261;
+    --tools: #00b4d8;
+    --svc: #2ec4b6;
+    --data: #e63946;
+    --mem: #8338ec;
+  }
+
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { background: #0f172a; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; height: 100vh; }
+
+  body {
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--font);
+    overflow: hidden;
+    height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
 
   #toolbar {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
-    background: #1e293b; border-bottom: 1px solid #334155;
-    padding: 8px 20px; display: flex; align-items: center; gap: 16px;
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 100;
+    height: var(--toolbar-h);
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
   }
-  #toolbar h1 { color: #f8fafc; font-size: 16px; font-weight: 600; }
-  #toolbar span { color: #94a3b8; font-size: 13px; }
-  #toolbar .badge {
-    background: #3b82f6; color: #fff; font-size: 11px; font-weight: 600;
-    padding: 2px 8px; border-radius: 999px; margin-left: 4px;
+
+  .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+  .brand-mark {
+    width: 28px; height: 28px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, var(--accent), var(--purple));
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 700; color: #fff;
   }
-  #toolbar button {
-    background: #334155; color: #e2e8f0; border: none; cursor: pointer;
-    padding: 4px 12px; border-radius: 6px; font-size: 12px; margin-left: auto;
+
+  #toolbar h1 { font-size: 15px; font-weight: 600; }
+
+  .toolbar-divider { width: 1px; height: 24px; background: var(--border); flex-shrink: 0; }
+
+  .stats { display: flex; gap: 8px; flex-shrink: 0; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 600;
+    padding: 4px 10px; border-radius: 999px;
   }
-  #toolbar button:hover { background: #475569; }
+
+  .badge-dot { width: 6px; height: 6px; border-radius: 50%; }
+
+  .badge-tools { background: var(--accent-muted); color: #93c5fd; border: 1px solid rgba(59,130,246,.25); }
+  .badge-tools .badge-dot { background: var(--accent); }
+  .badge-collections { background: rgba(139,92,246,.15); color: #c4b5fd; border: 1px solid rgba(139,92,246,.25); }
+  .badge-collections .badge-dot { background: var(--purple); }
+  .badge-llm { background: rgba(16,185,129,.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,.25); }
+  .badge-llm .badge-dot { background: var(--green); }
+
+  .hint { color: var(--text-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hint kbd {
+    font-family: var(--font-mono); font-size: 10px;
+    padding: 1px 5px; border-radius: 4px;
+    background: var(--bg-surface); border: 1px solid var(--border);
+    color: var(--text-secondary);
+  }
+
+  .toolbar-actions { display: flex; gap: 8px; margin-left: auto; flex-shrink: 0; }
+
+  .btn {
+    background: var(--bg-surface); color: var(--text-secondary);
+    border: 1px solid var(--border); cursor: pointer;
+    padding: 6px 14px; border-radius: var(--radius-sm);
+    font-size: 12px; font-weight: 500; font-family: inherit;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .btn:hover { background: var(--bg-hover); color: var(--text-primary); border-color: #3d4f6a; }
+  .btn-primary { background: var(--accent-muted); color: #93c5fd; border-color: rgba(59,130,246,.3); }
+  .btn-primary:hover { background: rgba(59,130,246,.25); color: #bfdbfe; }
 
   #container {
-    position: fixed; top: 45px; left: 0; right: 0; bottom: 0;
+    position: fixed;
+    top: var(--toolbar-h); left: 0; right: 0; bottom: 0;
     display: flex;
   }
 
-  #diagram {
-    flex: 1; overflow: hidden; position: relative;
-  }
-  #diagram svg { width: 100%; height: 100%; }
-  .mermaid {
-    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  #canvas-wrap {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 1px 1px, var(--border-subtle) 1px, transparent 0);
+    background-size: 20px 20px;
+    background-color: var(--bg-base);
   }
 
+  #drawflow {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Drawflow dark / n8n-like */
+  #drawflow {
+    --dfBackgroundColor: transparent;
+    --dfNodeBackground: var(--bg-surface);
+    --dfNodeBorder: var(--border);
+    --dfNodeText: var(--text-primary);
+  }
+
+  /* Node = card + ports pinned to left/right border (n8n-style) */
+  .drawflow .drawflow-node {
+    display: block;
+    background: transparent;
+    border: none;
+    min-width: 0;
+    width: auto;
+    padding: 0;
+    min-height: unset;
+  }
+
+  .drawflow .drawflow-node.selected .pf-card {
+    border-color: var(--accent);
+    outline: 1px solid rgba(59, 130, 246, 0.35);
+  }
+
+  .drawflow .drawflow-node .drawflow_content_node {
+    width: auto;
+    display: block;
+    position: relative;
+    z-index: 1;
+  }
+
+  .drawflow .drawflow-node .inputs,
+  .drawflow .drawflow-node .outputs {
+    position: absolute;
+    top: 0;
+    width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-evenly;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .drawflow .drawflow-node .inputs { left: 0; }
+  .drawflow .drawflow-node .outputs { right: 0; }
+
+  .drawflow .drawflow-node .input,
+  .drawflow .drawflow-node .output {
+    position: relative;
+    width: 10px;
+    height: 10px;
+    border: 2px solid #64748b;
+    background: var(--bg-surface);
+    border-radius: 50%;
+    margin: 0;
+    flex-shrink: 0;
+    top: auto !important;
+    pointer-events: all;
+    transition: background .15s, border-color .15s;
+    box-sizing: border-box;
+  }
+
+  /* Port center sits exactly on the card edge */
+  .drawflow .drawflow-node .input {
+    left: 0;
+    transform: translateX(-50%);
+  }
+
+  .drawflow .drawflow-node .output {
+    right: 0;
+    left: auto;
+    transform: translateX(50%);
+  }
+
+  .drawflow .drawflow-node .input:hover,
+  .drawflow .drawflow-node .output:hover {
+    background: var(--accent);
+    border-color: #93c5fd;
+  }
+
+  .drawflow .connection .main-path {
+    stroke: #64748b;
+    stroke-width: 2px;
+    stroke-linecap: butt;
+  }
+
+  .drawflow .connection.meta .main-path {
+    stroke: #475569;
+    stroke-width: 1.5px;
+    stroke-dasharray: 6 5;
+    opacity: 0.75;
+  }
+
+  .drawflow .drawflow-delete {
+    display: none;
+  }
+
+  .pf-card {
+    display: flex;
+    align-items: stretch;
+    min-width: 168px;
+    max-width: 220px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    cursor: grab;
+    user-select: none;
+  }
+
+  .drawflow-node.dragging .pf-card { cursor: grabbing; opacity: 0.95; }
+
+  .pf-strip { width: 4px; flex-shrink: 0; }
+  .pf-strip.tel { background: var(--tel); }
+  .pf-strip.api { background: var(--api); }
+  .pf-strip.agent { background: var(--agent); }
+  .pf-strip.llm { background: var(--llm); }
+  .pf-strip.tools { background: var(--tools); }
+  .pf-strip.svc { background: var(--svc); }
+  .pf-strip.data { background: var(--data); }
+  .pf-strip.mem { background: var(--mem); }
+
+  .pf-body { padding: 10px 12px 10px 10px; min-width: 0; }
+
+  .pf-layer {
+    display: block;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+
+  .pf-title {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.25;
+  }
+
+  .pf-sub {
+    display: block;
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 3px;
+    line-height: 1.35;
+  }
+
+  .pf-card.compact { min-width: 140px; max-width: 180px; }
+  .pf-card.compact .pf-title { font-size: 12px; }
+  .pf-card.wide { min-width: 200px; max-width: 240px; }
+
+  .lane-label {
+    position: absolute;
+    top: 12px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  #legend {
+    position: absolute;
+    bottom: 16px; left: 16px;
+    z-index: 50;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px 18px;
+    transition: opacity .2s, transform .2s;
+  }
+  #legend.hidden { opacity: 0; pointer-events: none; transform: translateY(6px); }
+
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
+  .legend-swatch { width: 10px; height: 10px; border-radius: 3px; }
+
   #sidebar {
-    width: 340px; background: #1e293b; border-left: 1px solid #334155;
-    overflow-y: auto; padding: 16px; display: none;
+    width: 0;
+    overflow: hidden;
+    background: var(--bg-raised);
+    border-left: 1px solid transparent;
+    display: flex;
+    flex-direction: column;
+    transition: width .25s ease, border-color .25s ease;
   }
-  #sidebar.visible { display: block; }
-  #sidebar h2 { color: #f8fafc; font-size: 14px; font-weight: 600; margin-bottom: 12px; }
-  #sidebar .tool-list { list-style: none; }
-  #sidebar .tool-list li {
-    background: #334155; color: #e2e8f0; padding: 8px 12px; border-radius: 6px;
-    margin-bottom: 6px; font-size: 12px; border-left: 3px solid #3b82f6;
+  #sidebar.visible { width: var(--sidebar-w); border-left-color: var(--border); }
+
+  .sidebar-inner { width: var(--sidebar-w); height: 100%; display: flex; flex-direction: column; min-width: var(--sidebar-w); }
+
+  .sidebar-header {
+    padding: 16px 16px 12px;
+    border-bottom: 1px solid var(--border-subtle);
   }
-  #sidebar .tool-list li .tool-desc { color: #94a3b8; font-size: 11px; margin-top: 2px; }
-  #sidebar .close-btn {
-    float: right; background: none; border: none; color: #94a3b8;
-    cursor: pointer; font-size: 18px;
+
+  .sidebar-header-top { display: flex; justify-content: space-between; gap: 12px; }
+
+  #sidebar-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+  #sidebar-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+
+  .close-btn {
+    background: var(--bg-surface); border: 1px solid var(--border);
+    color: var(--text-secondary); cursor: pointer;
+    width: 28px; height: 28px; border-radius: var(--radius-sm);
+    font-size: 16px; display: flex; align-items: center; justify-content: center;
   }
-  #sidebar .close-btn:hover { color: #fff; }
+  .close-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+  .sidebar-body { flex: 1; overflow-y: auto; padding: 12px 16px 16px; }
+  .sidebar-body::-webkit-scrollbar { width: 6px; }
+  .sidebar-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  .tool-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+
+  .tool-list li {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--accent);
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+  }
+  .tool-list li.info-item { border-left-color: var(--purple); }
+
+  .tool-name {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: #93c5fd;
+    margin-bottom: 4px;
+    word-break: break-all;
+  }
+
+  .tool-desc { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+
+  .sidebar-footer {
+    padding: 10px 16px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  @media (max-width: 900px) {
+    .hint { display: none; }
+    #legend { display: none; }
+  }
 </style>
 </head>
 <body>
 
-<div id="toolbar">
-  <h1>Pedro Architecture</h1>
-  <span>Pan: scroll · Zoom: cmd+scroll / pinch</span>
-  <span class="badge">34 tools</span>
-  <span class="badge" style="background:#8b5cf6">15 collections</span>
-  <span class="badge" style="background:#059669">LLM-driven</span>
-  <button onclick="location.reload()">Reset view</button>
-</div>
+<header id="toolbar">
+  <div class="brand">
+    <div class="brand-mark">P</div>
+    <h1>Pedro Architecture</h1>
+  </div>
+  <div class="toolbar-divider"></div>
+  <div class="stats">
+    <span class="badge badge-tools"><span class="badge-dot"></span>34 tools</span>
+    <span class="badge badge-collections"><span class="badge-dot"></span>15 collections</span>
+    <span class="badge badge-llm"><span class="badge-dot"></span>LLM-driven</span>
+  </div>
+  <div class="toolbar-divider"></div>
+  <span class="hint">Drag nodes · Connect ports · Pan: middle-click or <kbd>Space</kbd>+drag · Zoom: <kbd>⌘</kbd>+scroll</span>
+  <div class="toolbar-actions">
+    <button type="button" class="btn" id="legend-toggle" aria-pressed="true">Legend</button>
+    <button type="button" class="btn" id="fit-btn">Fit view</button>
+    <button type="button" class="btn btn-primary" id="reset-btn">Reset layout</button>
+  </div>
+</header>
 
 <div id="container">
-  <div id="diagram">
-    <pre class="mermaid">
-flowchart LR
-    subgraph TG["📱 Telegram"]
-        USER[/"User Message"/]
-        BOT["Bot Reply"]
-    end
-
-    subgraph API["🌐 FastAPI"]
-        WH["POST /api/webhook"]
-        SEC["Secret Validated"]
-        IDEM["Idempotency"]
-    end
-
-    subgraph ORCH["🧠 Orchestrator"]
-        CTX["Context Load"]
-        MEM["Memory Recall"]
-        RT["LLM Router"]
-        PLAN["Planner"]
-        EX["Execute Tool"]
-        REPLY["Craft Reply"]
-    end
-
-    subgraph LLM["🤖 LLM Decisions"]
-        RTR_MSG["Message + Context + Schema + Memories"]
-        RTR_OUT1["→ tool + args"]
-        RTR_OUT2["→ steps[0..2]\n  $step0/$last"]
-        RTR_OUT3["→ null + reply"]
-    end
-
-    subgraph TOOLS["🔧 34 Tools"]
-        TXN["📊 Transactions"]
-        REC["🔄 Recurring"]
-        BGT["📋 Budgets"]
-        GL["🎯 Goals"]
-        ACC["🏦 Accounts"]
-        CAT["📁 Categories"]
-        RPT["📈 Reports"]
-        SET["⚙️ Settings"]
-        CORR["🔍 Corrections"]
-        MEMT["💭 Memory"]
-    end
-
-    subgraph SVC["💰 Finance Services"]
-        TXN_S["Transactions Service"]
-        REC_S["Recurring Service"]
-        BGT_S["Budget Service"]
-        GL_S["Goal Service"]
-        ACC_S["Account Service"]
-        CAT_S["Category Service"]
-        CORR_S["Correction Service"]
-    end
-
-    subgraph DATA["🗃️ Appwrite — 15 Collections"]
-        P["owner_profile"]
-        S["settings"]
-        T["transactions"]
-        R["recurring_payments"]
-        B["budgets"]
-        G["goals"]
-        A["accounts"]
-        C["categories"]
-        CR["correction_rules"]
-        E["conversation_events"]
-        M["memories"]
-        SH["scheduled_messages"]
-    end
-
-    subgraph MEMS["🗄️ Qdrant — Memory"]
-        TURN["turn (30d TTL)"]
-        FACT["fact (durable)"]
-        VEC["text-embedding-3-small\n1536d · COSINE"]
-    end
-
-    USER --> WH --> SEC --> IDEM --> CTX
-    CTX --> MEM --> RT
-    RT --> RTR_MSG
-    RTR_MSG --> RTR_OUT1 & RTR_OUT2 & RTR_OUT3
-    RTR_OUT1 & RTR_OUT2 --> PLAN --> EX
-    RTR_OUT3 --> REPLY
-    EX --> SVC
-    EX --> REPLY
-    REPLY --> BOT
-
-    TOOLS -.-> RT
-    SVC -.-> DATA
-    MEM --> MEMS
-    MEMS --> VEC --> TURN & FACT
-    MEM -.-> DATA
-    M -.-> MEM
-
-    click TXN callback "6 tools: add, find, update, delete, weekly summary, period summary"
-    click REC callback "5 tools: add, list, mark paid, update, delete"
-    click BGT callback "4 tools: create, get status, update, delete"
-    click GL callback "4 tools: create, get status, update progress, delete"
-    click ACC callback "5 tools: create, list, balances, reconcile, delete"
-    click CAT callback "2 tools: create, list"
-    click RPT callback "3 tools: compare period, anomalies, cashflow forecast"
-    click SET callback "2 tools: update owner profile, update settings"
-    click CORR callback "2 tools: list, delete"
-    click MEMT callback "1 tool: remember fact"
-    click RT callback "Router: LLM decides tool/plan/chat each message"
-    click EX callback "Execution: Pydantic validates args before any side effect"
-    click CTX callback "Context: owner profile, settings, active budgets/goals, recent turns"
-    click MEM callback "Memory: semantic search over facts + chronological turns"
-    click WH callback "Webhook: 3s budget, validated secret, owner-only"
-    click VEC callback "Vectors: OpenAI text-embedding-3-small, 1536 dimensions"
-
-    classDef tel fill:#26A5E4,color:#fff
-    classDef api fill:#6B5B95,color:#fff
-    classDef agent fill:#FF6B35,color:#fff
-    classDef tools fill:#00B4D8,color:#fff
-    classDef svc fill:#2EC4B6,color:#fff
-    classDef data fill:#E63946,color:#fff
-    classDef mem fill:#8338EC,color:#fff
-    classDef llm fill:#F4A261,color:#1D3557
-
-    class USER,BOT tel
-    class WH,SEC,IDEM api
-    class CTX,MEM,RT,PLAN,EX,REPLY agent
-    class TXN,REC,BGT,GL,ACC,CAT,RPT,SET,CORR,MEMT tools
-    class TXN_S,REC_S,BGT_S,GL_S,ACC_S,CAT_S,CORR_S svc
-    class P,S,T,R,B,G,A,C,CR,E,M,SH data
-    class TURN,FACT,VEC mem
-    class RTR_MSG,RTR_OUT1,RTR_OUT2,RTR_OUT3 llm
-    </pre>
+  <div id="canvas-wrap">
+    <div id="drawflow"></div>
+    <div id="legend" aria-label="Node color legend">
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--tel)"></span>Telegram</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--api)"></span>FastAPI</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--agent)"></span>Orchestrator</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--llm)"></span>LLM</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--tools)"></span>Tools</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--svc)"></span>Services</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--data)"></span>Appwrite</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:var(--mem)"></span>Qdrant</div>
+    </div>
   </div>
 
-  <div id="sidebar">
-    <button class="close-btn" onclick="document.getElementById('sidebar').classList.remove('visible')">&times;</button>
-    <h2 id="sidebar-title">Tools</h2>
-    <ul id="sidebar-content" class="tool-list"></ul>
-  </div>
+  <aside id="sidebar" aria-hidden="true">
+    <div class="sidebar-inner">
+      <div class="sidebar-header">
+        <div class="sidebar-header-top">
+          <div>
+            <h2 id="sidebar-title">Details</h2>
+            <p id="sidebar-subtitle"></p>
+          </div>
+          <button type="button" class="close-btn" id="sidebar-close" aria-label="Close">&times;</button>
+        </div>
+      </div>
+      <div class="sidebar-body">
+        <ul id="sidebar-content" class="tool-list"></ul>
+      </div>
+      <div class="sidebar-footer">Click a node for details · Esc to close</div>
+    </div>
+  </aside>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/drawflow@0.0.60/dist/drawflow.min.js"></script>
 <script>
-  const toolData = {
-    "📊 Transactions": [
-      {"name": "add_transaction", "desc": "Log an expense or income (amount, category, merchant, date)"},
-      {"name": "find_transactions", "desc": "Search past transactions by category, merchant, date range, amount"},
-      {"name": "update_transaction", "desc": "Correct a transaction's amount, category, type, merchant, or date"},
-      {"name": "delete_transaction", "desc": "Remove a transaction (requires confirmation)"},
-      {"name": "get_weekly_summary", "desc": "Total spent/received this week, grouped by category"},
-      {"name": "get_period_summary", "desc": "Summary for a custom date range (days, start/end date)"}
-    ],
-    "🔄 Recurring": [
-      {"name": "add_recurring_payment", "desc": "Register a recurring bill or income (cycle, amount, start date)"},
-      {"name": "list_recurring_payments", "desc": "Show all recurring payments with next due dates"},
-      {"name": "mark_recurring_paid", "desc": "Mark a recurring payment as paid this cycle"},
-      {"name": "update_recurring_payment", "desc": "Change amount, cycle, category, or status"},
-      {"name": "delete_recurring_payment", "desc": "Remove a recurring payment (requires confirmation)"}
-    ],
-    "📋 Budgets": [
-      {"name": "create_budget", "desc": "Set a spending budget for a category (amount, period, auto-dates)"},
-      {"name": "get_budget_status", "desc": "Check how much of a budget has been spent"},
-      {"name": "update_budget", "desc": "Change budget amount, period, or category"},
-      {"name": "delete_budget", "desc": "Remove a budget"}
-    ],
-    "🎯 Goals": [
-      {"name": "create_goal", "desc": "Create a savings goal with target amount and deadline"},
-      {"name": "get_goal_status", "desc": "Check progress on a savings goal"},
-      {"name": "update_goal_progress", "desc": "Manually adjust current amount toward a goal"},
-      {"name": "delete_goal", "desc": "Remove a savings goal (requires confirmation)"}
-    ],
-    "🏦 Accounts": [
-      {"name": "create_account", "desc": "Add a wallet, bank account, or mobile money account"},
-      {"name": "list_accounts", "desc": "List all accounts with balances"},
-      {"name": "get_account_balances", "desc": "Get current balance of all accounts"},
-      {"name": "reconcile_account", "desc": "Reconcile an account balance (adjusts to stated amount)"},
-      {"name": "delete_account", "desc": "Soft-close an account (sets status to closed)"}
-    ],
-    "📁 Categories": [
-      {"name": "create_category", "desc": "Create a custom spending/income category"},
-      {"name": "list_categories", "desc": "List all available categories"}
-    ],
-    "📈 Reports": [
-      {"name": "compare_period_summary", "desc": "Compare spending/income between two periods"},
-      {"name": "get_spending_anomalies", "desc": "Detect unusual spending patterns"},
-      {"name": "get_cashflow_forecast", "desc": "Project future cashflow based on recurring payments"}
-    ],
-    "⚙️ Settings": [
-      {"name": "update_owner_profile", "desc": "Set display name, default currency, timezone"},
-      {"name": "update_settings", "desc": "Change tone, roast level, roast enabled, proactive messages"}
-    ],
-    "🔍 Corrections": [
-      {"name": "list_correction_rules", "desc": "Show automated correction rules"},
-      {"name": "delete_correction_rule", "desc": "Remove a correction rule"}
-    ],
-    "💭 Memory": [
-      {"name": "remember_fact", "desc": "Store a fact Pedro should remember long-term"}
-    ]
-  };
+const LAYERS = {
+  tel: 'Telegram', api: 'FastAPI', agent: 'Orchestrator', llm: 'LLM',
+  tools: 'Tools', svc: 'Services', data: 'Appwrite', mem: 'Qdrant'
+};
 
-  const nodeToolMap = {
-    "TXN": "📊 Transactions",
-    "REC": "🔄 Recurring",
-    "BGT": "📋 Budgets",
-    "GL": "🎯 Goals",
-    "ACC": "🏦 Accounts",
-    "CAT": "📁 Categories",
-    "RPT": "📈 Reports",
-    "SET": "⚙️ Settings",
-    "CORR": "🔍 Corrections",
-    "MEMT": "💭 Memory"
-  };
+const toolData = {
+  TXN: { title: '📊 Transactions', tools: [
+    { name: 'add_transaction', desc: 'Log an expense or income (amount, category, merchant, date)' },
+    { name: 'find_transactions', desc: 'Search past transactions by category, merchant, date range, amount' },
+    { name: 'update_transaction', desc: "Correct a transaction's amount, category, type, merchant, or date" },
+    { name: 'delete_transaction', desc: 'Remove a transaction (requires confirmation)' },
+    { name: 'get_weekly_summary', desc: 'Total spent/received this week, grouped by category' },
+    { name: 'get_period_summary', desc: 'Summary for a custom date range (days, start/end date)' }
+  ]},
+  REC: { title: '🔄 Recurring', tools: [
+    { name: 'add_recurring_payment', desc: 'Register a recurring bill or income (cycle, amount, start date)' },
+    { name: 'list_recurring_payments', desc: 'Show all recurring payments with next due dates' },
+    { name: 'mark_recurring_paid', desc: 'Mark a recurring payment as paid this cycle' },
+    { name: 'update_recurring_payment', desc: 'Change amount, cycle, category, or status' },
+    { name: 'delete_recurring_payment', desc: 'Remove a recurring payment (requires confirmation)' }
+  ]},
+  BGT: { title: '📋 Budgets', tools: [
+    { name: 'create_budget', desc: 'Set a spending budget for a category (amount, period, auto-dates)' },
+    { name: 'get_budget_status', desc: 'Check how much of a budget has been spent' },
+    { name: 'update_budget', desc: 'Change budget amount, period, or category' },
+    { name: 'delete_budget', desc: 'Remove a budget' }
+  ]},
+  GL: { title: '🎯 Goals', tools: [
+    { name: 'create_goal', desc: 'Create a savings goal with target amount and deadline' },
+    { name: 'get_goal_status', desc: 'Check progress on a savings goal' },
+    { name: 'update_goal_progress', desc: 'Manually adjust current amount toward a goal' },
+    { name: 'delete_goal', desc: 'Remove a savings goal (requires confirmation)' }
+  ]},
+  ACC: { title: '🏦 Accounts', tools: [
+    { name: 'create_account', desc: 'Add a wallet, bank account, or mobile money account' },
+    { name: 'list_accounts', desc: 'List all accounts with balances' },
+    { name: 'get_account_balances', desc: 'Get current balance of all accounts' },
+    { name: 'reconcile_account', desc: 'Reconcile an account balance (adjusts to stated amount)' },
+    { name: 'delete_account', desc: 'Soft-close an account (sets status to closed)' }
+  ]},
+  CAT: { title: '📁 Categories', tools: [
+    { name: 'create_category', desc: 'Create a custom spending/income category' },
+    { name: 'list_categories', desc: 'List all available categories' }
+  ]},
+  RPT: { title: '📈 Reports', tools: [
+    { name: 'compare_period_summary', desc: 'Compare spending/income between two periods' },
+    { name: 'get_spending_anomalies', desc: 'Detect unusual spending patterns' },
+    { name: 'get_cashflow_forecast', desc: 'Project future cashflow based on recurring payments' }
+  ]},
+  SET: { title: '⚙️ Settings', tools: [
+    { name: 'update_owner_profile', desc: 'Set display name, default currency, timezone' },
+    { name: 'update_settings', desc: 'Change tone, roast level, roast enabled, proactive messages' }
+  ]},
+  CORR: { title: '🔍 Corrections', tools: [
+    { name: 'list_correction_rules', desc: 'Show automated correction rules' },
+    { name: 'delete_correction_rule', desc: 'Remove a correction rule' }
+  ]},
+  MEMT: { title: '💭 Memory', tools: [
+    { name: 'remember_fact', desc: 'Store a fact Pedro should remember long-term' }
+  ]}
+};
 
-  const infoMap = {
-    "RT": ["🧠 LLM Router", [
-      "Receives: message + schema + live data + 34 tool schemas + context + memories",
-      "Decides per message: pick a tool, plan multi-step, or chat",
-      "Multi-step: max 3 steps with $step0/$last placeholder resolution",
-      "Tools validated by Pydantic before execution"
-    ]],
-    "EX": ["✅ Pydantic Validation", [
-      "Every tool has a Pydantic input model",
-      "Args validated before any side effect runs",
-      "LLM cannot fabricate categories, amounts, or IDs",
-      "Rejected args return error to orchestrator"
-    ]],
-    "CTX": ["📋 Per-Message Context", [
-      "Owner profile: displayName, defaultCurrency, timezone",
-      "Settings: tone, roastLevel, roastEnabled",
-      "Active budgets: name, amount, spent",
-      "Active goals: name, target, current",
-      "Recent turns: last 10 conversation messages"
-    ]],
-    "MEM": ["🗄️ Tiered Memory", [
-      "kind='turn': conversation turns, 30-day TTL",
-      "kind='fact': durable facts, 7-day dedup",
-      "Vector: OpenAI text-embedding-3-small (1536d)",
-      "Store: Qdrant self-hosted, COSINE distance",
-      "Recall: semantic search top_k=5 per message"
-    ]],
-    "WH": ["🌐 Webhook", [
-      "Route: POST /api/webhook",
-      "Budget: 3 second response time",
-      "Security: x-telegram-bot-api-secret-token validation",
-      "Idempotency: conversation_events.updateId in Appwrite",
-      "Owner-only: rejects non-owner chats silently"
-    ]],
-    "M": ["🗄️ Tiered Memory", [
-      "Appwrite memories collection - stores raw memory documents",
-      "kind='turn': conversation turns with 30-day TTL",
-      "kind='fact': durable facts with 7-day dedup",
-      "Qdrant vector search for semantic recall each message"
-    ]],
-    "VEC": ["🧬 Embeddings", [
-      "Model: OpenAI text-embedding-3-small",
-      "Dimensions: 1536",
-      "Distance: COSINE",
-      "Collection: pedro_memories"
-    ]]
-  };
+const infoMap = {
+  RT: { title: '🧠 LLM Router', lines: [
+    'Receives: message + schema + live data + 34 tool schemas + context + memories',
+    'Decides per message: pick a tool, plan multi-step, or chat',
+    'Multi-step: max 3 steps with $step0/$last placeholder resolution',
+    'Tools validated by Pydantic before execution'
+  ]},
+  EX: { title: '✅ Execute Tool', lines: [
+    'Every tool has a Pydantic input model',
+    'Args validated before any side effect runs',
+    'LLM cannot fabricate categories, amounts, or IDs',
+    'Rejected args return error to orchestrator'
+  ]},
+  CTX: { title: '📋 Context Load', lines: [
+    'Owner profile: displayName, defaultCurrency, timezone',
+    'Settings: tone, roastLevel, roastEnabled',
+    'Active budgets: name, amount, spent',
+    'Active goals: name, target, current',
+    'Recent turns: last 10 conversation messages'
+  ]},
+  MEM: { title: '🗄️ Memory Recall', lines: [
+    "kind='turn': conversation turns, 30-day TTL",
+    "kind='fact': durable facts, 7-day dedup",
+    'Vector: OpenAI text-embedding-3-small (1536d)',
+    'Store: Qdrant self-hosted, COSINE distance',
+    'Recall: semantic search top_k=5 per message'
+  ]},
+  WH: { title: '🌐 Webhook', lines: [
+    'Route: POST /api/webhook',
+    'Budget: 3 second response time',
+    'Security: x-telegram-bot-api-secret-token validation',
+    'Idempotency: conversation_events.updateId in Appwrite',
+    'Owner-only: rejects non-owner chats silently'
+  ]},
+  APPWRITE: { title: '🗃️ Appwrite — 15 Collections', lines: [
+    'owner_profile · settings · transactions · recurring_payments',
+    'budgets · goals · accounts · categories · correction_rules',
+    'conversation_events · memories · scheduled_messages',
+    'All finance services read/write through these collections'
+  ]},
+  VEC: { title: '🧬 Embeddings', lines: [
+    'Model: OpenAI text-embedding-3-small',
+    'Dimensions: 1536 · Distance: COSINE',
+    'Collection: pedro_memories in Qdrant'
+  ]},
+  RTR_MSG: { title: '🤖 Router Input', lines: [
+    'Message + live context + tool schemas + memories',
+    'Fed to the LLM each turn'
+  ]},
+  USER: { title: '📱 User Message', lines: [
+    'Inbound Telegram text from owner',
+    'Triggers webhook pipeline'
+  ]},
+  BOT: { title: '📱 Bot Reply', lines: [
+    'Outbound Telegram message',
+    'Crafted after tool execution or direct chat'
+  ]}
+};
 
-  window.callback = function(nodeId) {
-    const id = nodeId.trim();
-    const toolKey = nodeToolMap[id];
-    if (toolKey && toolData[toolKey]) {
-      showTools(toolKey, toolData[toolKey]);
-      return;
-    }
-    const info = infoMap[id];
-    if (info) {
-      showInfo(info[0], info[1]);
-    }
-  };
+const STORAGE_KEY = 'pedro-arch-layout-v4';
 
-  function showTools(title, tools) {
-    const sidebar = document.getElementById('sidebar');
-    const titleEl = document.getElementById('sidebar-title');
-    const content = document.getElementById('sidebar-content');
-    titleEl.textContent = title + ` (${tools.length} tools)`;
-    content.innerHTML = tools.map(t =>
-      `<li><strong>${t.name}</strong><div class="tool-desc">${t.desc}</div></li>`
-    ).join('');
-    sidebar.classList.add('visible');
-  }
+const editor = new Drawflow(document.getElementById('drawflow'));
+editor.reroute = false;
+editor.curvature = 0.28;
+editor.zoom_max = 1.8;
+editor.zoom_min = 0.25;
+editor.zoom_value = 0.06;
+editor.start();
 
-  function showInfo(title, lines) {
-    const sidebar = document.getElementById('sidebar');
-    const titleEl = document.getElementById('sidebar-title');
-    const content = document.getElementById('sidebar-content');
-    titleEl.textContent = title;
-    content.innerHTML = lines.map(l =>
-      `<li>${l}</li>`
-    ).join('');
-    sidebar.classList.add('visible');
-  }
+const ids = {};
 
-  mermaid.initialize({
-    startOnLoad: true,
-    theme: 'dark',
-    themeVariables: {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '13px',
-      primaryColor: '#1e293b',
-      primaryTextColor: '#e2e8f0',
-      primaryBorderColor: '#334155',
-      lineColor: '#475569',
-      secondaryColor: '#0f172a',
-      tertiaryColor: '#1e293b'
-    },
-    flowchart: {
-      useMaxWidth: true,
-      htmlLabels: true,
-      curve: 'basis',
-      padding: 20
-    }
+function card(layer, title, sub, extraClass) {
+  const layerLabel = LAYERS[layer] || layer;
+  return `
+    <div class="pf-card ${extraClass || ''}">
+      <span class="pf-strip ${layer}"></span>
+      <div class="pf-body">
+        <span class="pf-layer">${layerLabel}</span>
+        <span class="pf-title">${title}</span>
+        ${sub ? `<span class="pf-sub">${sub}</span>` : ''}
+      </div>
+    </div>`;
+}
+
+function add(key, layer, title, sub, inputs, outputs, x, y, extraClass) {
+  const html = card(layer, title, sub, extraClass);
+  const id = editor.addNode(key, inputs, outputs, x, y, layer, { key, layer, title }, html);
+  ids[key] = id;
+  requestAnimationFrame(() => layoutNodePorts(id));
+  return id;
+}
+
+function connect(fromKey, toKey, fromPort, toPort) {
+  editor.addConnection(
+    ids[fromKey], ids[toKey],
+    fromPort || 'output_1',
+    toPort || 'input_1'
+  );
+}
+
+function layoutNodePorts(nodeId) {
+  const node = document.getElementById(`node-${nodeId}`);
+  if (!node) return;
+  const card = node.querySelector('.pf-card');
+  if (!card) return;
+  const height = card.offsetHeight;
+  node.style.height = `${height}px`;
+
+  ['inputs', 'outputs'].forEach((side) => {
+    const box = node.querySelector(`.${side}`);
+    if (!box) return;
+    const ports = box.querySelectorAll(side === 'inputs' ? '.input' : '.output');
+    if (!ports.length) return;
+    box.style.height = `${height}px`;
+    box.style.justifyContent = ports.length > 1 ? 'space-evenly' : 'center';
   });
-</script>
+}
 
+function toCanvasCoords(clientX, clientY) {
+  const precanvas = editor.precanvas;
+  const zoom = editor.zoom;
+  const pzW = precanvas.clientWidth / (precanvas.clientWidth * zoom) || 1;
+  const pzH = precanvas.clientHeight / (precanvas.clientHeight * zoom) || 1;
+  const pr = precanvas.getBoundingClientRect();
+  return {
+    x: (clientX - pr.left) * pzW,
+    y: (clientY - pr.top) * pzH
+  };
+}
+
+/** Snap connector endpoints to the card border (not floating port centers). */
+function patchConnectionEndpoints() {
+  document.querySelectorAll('#drawflow .connection').forEach((conn) => {
+    if (conn.querySelector('.point')) return;
+    const path = conn.querySelector('.main-path');
+    if (!path) return;
+
+    const inId = [...conn.classList].find((c) => c.startsWith('node_in_node-'))?.slice(13);
+    const outId = [...conn.classList].find((c) => c.startsWith('node_out_node-'))?.slice(14);
+    const inClass = [...conn.classList].find((c) => /^input_\d+$/.test(c));
+    const outClass = [...conn.classList].find((c) => /^output_\d+$/.test(c));
+    if (!inId || !outId || !inClass || !outClass) return;
+
+    const inNode = document.getElementById(`node-${inId}`);
+    const outNode = document.getElementById(`node-${outId}`);
+    const inCard = inNode?.querySelector('.pf-card');
+    const outCard = outNode?.querySelector('.pf-card');
+    const inPort = inNode?.querySelector(`.${inClass}`);
+    const outPort = outNode?.querySelector(`.${outClass}`);
+    if (!inCard || !outCard || !inPort || !outPort) return;
+
+    const inR = inCard.getBoundingClientRect();
+    const outR = outCard.getBoundingClientRect();
+    const inPortR = inPort.getBoundingClientRect();
+    const outPortR = outPort.getBoundingClientRect();
+
+    const start = toCanvasCoords(outR.right, outPortR.top + outPortR.height / 2);
+    const end = toCanvasCoords(inR.left, inPortR.top + inPortR.height / 2);
+
+    const d = editor.createCurvature(start.x, start.y, end.x, end.y, editor.curvature, 'openclose');
+    path.setAttributeNS(null, 'd', d);
+  });
+}
+
+function layoutAllPorts() {
+  const data = editor.drawflow?.drawflow?.Home?.data;
+  if (!data) return;
+  Object.keys(data).forEach((id) => layoutNodePorts(id));
+}
+
+function refreshAllConnections() {
+  layoutAllPorts();
+  const data = editor.drawflow?.drawflow?.Home?.data;
+  if (data) {
+    Object.keys(data).forEach((id) => {
+      editor.updateConnectionNodes(`node-${id}`);
+    });
+  }
+  patchConnectionEndpoints();
+}
+
+function queueConnectionRefresh() {
+  requestAnimationFrame(() => {
+    refreshAllConnections();
+    requestAnimationFrame(refreshAllConnections);
+  });
+  setTimeout(refreshAllConnections, 80);
+  setTimeout(refreshAllConnections, 300);
+}
+
+function buildGraph() {
+  const X = { tel: 60, api: 300, orch: 560, llm: 820, tools: 1100, svc: 1360, data: 1620, mem: 1880 };
+  const y = (row) => 80 + row * 88;
+
+  add('USER', 'tel', 'User Message', 'Inbound Telegram', 0, 1, X.tel, y(0));
+  add('BOT', 'tel', 'Bot Reply', 'Outbound Telegram', 1, 0, X.tel, y(5));
+
+  add('WH', 'api', 'POST /api/webhook', '3s budget · secret token', 1, 1, X.api, y(0));
+  add('SEC', 'api', 'Secret Validated', 'x-telegram-bot-api-secret-token', 1, 1, X.api, y(1));
+  add('IDEM', 'api', 'Idempotency', 'conversation_events.updateId', 1, 1, X.api, y(2));
+
+  add('CTX', 'agent', 'Context Load', 'Profile · settings · budgets', 1, 1, X.orch, y(0));
+  add('MEM', 'agent', 'Memory Recall', 'Qdrant + Appwrite memories', 1, 2, X.orch, y(1));
+  add('RT', 'agent', 'LLM Router', 'Tool · plan · or chat', 1, 1, X.orch, y(2));
+  add('PLAN', 'agent', 'Planner', 'Up to 3 steps · $step0/$last', 1, 1, X.orch, y(3.2));
+  add('EX', 'agent', 'Execute Tool', 'Pydantic-validated args', 1, 2, X.orch, y(4.2));
+  add('REPLY', 'agent', 'Craft Reply', 'Natural language response', 1, 1, X.orch, y(5.5));
+
+  add('RTR_MSG', 'llm', 'Router Input', 'Message + schema + memories', 1, 3, X.llm, y(1), 'wide');
+  add('RTR_OUT1', 'llm', '→ tool + args', 'Single tool call', 1, 1, X.llm, y(2.5), 'compact');
+  add('RTR_OUT2', 'llm', '→ steps[0..2]', 'Multi-step plan', 1, 1, X.llm, y(3.3), 'compact');
+  add('RTR_OUT3', 'llm', '→ null + reply', 'Direct chat', 1, 1, X.llm, y(4.1), 'compact');
+
+  const toolNodes = [
+    ['TXN', 'Transactions', '6 tools'],
+    ['REC', 'Recurring', '5 tools'],
+    ['BGT', 'Budgets', '4 tools'],
+    ['GL', 'Goals', '4 tools'],
+    ['ACC', 'Accounts', '5 tools'],
+    ['CAT', 'Categories', '2 tools'],
+    ['RPT', 'Reports', '3 tools'],
+    ['SET', 'Settings', '2 tools'],
+    ['CORR', 'Corrections', '2 tools'],
+    ['MEMT', 'Memory tool', '1 tool']
+  ];
+  toolNodes.forEach(([key, title, sub], i) => {
+    add(key, 'tools', title, sub, 1, 1, X.tools, y(i * 0.72), 'compact');
+  });
+
+  add('TXN_S', 'svc', 'Transactions Svc', '', 1, 1, X.svc, y(0), 'compact');
+  add('REC_S', 'svc', 'Recurring Svc', '', 1, 1, X.svc, y(0.72), 'compact');
+  add('BGT_S', 'svc', 'Budget Svc', '', 1, 1, X.svc, y(1.44), 'compact');
+  add('GL_S', 'svc', 'Goal Svc', '', 1, 1, X.svc, y(2.16), 'compact');
+  add('ACC_S', 'svc', 'Account Svc', '', 1, 1, X.svc, y(2.88), 'compact');
+  add('CAT_S', 'svc', 'Category Svc', '', 1, 1, X.svc, y(3.6), 'compact');
+  add('CORR_S', 'svc', 'Correction Svc', '', 1, 1, X.svc, y(4.32), 'compact');
+
+  add('APPWRITE', 'data', 'Appwrite', '15 collections', 1, 1, X.data, y(2), 'wide');
+  add('VEC', 'mem', 'Embeddings', 'text-embedding-3-small · 1536d', 1, 2, X.mem, y(1));
+  add('TURN', 'mem', 'turn', '30-day TTL', 1, 0, X.mem, y(2.2), 'compact');
+  add('FACT', 'mem', 'fact', 'Durable', 1, 0, X.mem, y(3), 'compact');
+
+  connect('USER', 'WH');
+  connect('WH', 'SEC');
+  connect('SEC', 'IDEM');
+  connect('IDEM', 'CTX');
+  connect('CTX', 'MEM');
+  connect('MEM', 'RT', 'output_1', 'input_1');
+  connect('RT', 'RTR_MSG');
+  connect('RTR_MSG', 'RTR_OUT1', 'output_1', 'input_1');
+  connect('RTR_MSG', 'RTR_OUT2', 'output_2', 'input_1');
+  connect('RTR_MSG', 'RTR_OUT3', 'output_3', 'input_1');
+  connect('RTR_OUT1', 'PLAN');
+  connect('RTR_OUT2', 'PLAN');
+  connect('PLAN', 'EX');
+  connect('RTR_OUT3', 'REPLY');
+  connect('EX', 'REPLY', 'output_2', 'input_1');
+  connect('REPLY', 'BOT');
+
+  ['TXN_S', 'REC_S', 'BGT_S', 'GL_S', 'ACC_S', 'CAT_S', 'CORR_S'].forEach((svc) => {
+    connect('EX', svc, 'output_1', 'input_1');
+  });
+  ['TXN_S', 'REC_S', 'BGT_S', 'GL_S', 'ACC_S', 'CAT_S', 'CORR_S'].forEach((svc) => {
+    connect(svc, 'APPWRITE');
+  });
+
+  ['TXN', 'REC', 'BGT', 'GL', 'ACC', 'CAT', 'RPT', 'SET', 'CORR', 'MEMT'].forEach((tool) => {
+    connect(tool, 'RT');
+  });
+
+  connect('MEM', 'VEC', 'output_2', 'input_1');
+  connect('VEC', 'TURN', 'output_1', 'input_1');
+  connect('VEC', 'FACT', 'output_2', 'input_1');
+  connect('MEM', 'APPWRITE', 'output_2', 'input_1');
+  queueConnectionRefresh();
+}
+
+function markMetaConnections() {
+  const metaPairs = new Set([
+    'TXN-RT','REC-RT','BGT-RT','GL-RT','ACC-RT','CAT-RT','RPT-RT','SET-RT','CORR-RT','MEMT-RT',
+    'MEM-APPWRITE'
+  ]);
+  document.querySelectorAll('.drawflow .connection').forEach((el) => {
+    const cls = el.className;
+    const m = cls.match(/node_in_node-(\d+).*node_out_node-(\d+)/);
+    if (!m) return;
+    const inId = m[1];
+    const outId = m[2];
+    const inNode = editor.getNodeFromId(inId);
+    const outNode = editor.getNodeFromId(outId);
+    if (!inNode?.data?.key || !outNode?.data?.key) return;
+    const pair = `${outNode.data.key}-${inNode.data.key}`;
+    if (metaPairs.has(pair)) el.classList.add('meta');
+  });
+}
+
+const sidebar = document.getElementById('sidebar');
+
+function closeSidebar() {
+  sidebar.classList.remove('visible');
+  sidebar.setAttribute('aria-hidden', 'true');
+}
+
+function openSidebar() {
+  sidebar.classList.add('visible');
+  sidebar.setAttribute('aria-hidden', 'false');
+}
+
+function showTools(key) {
+  const pack = toolData[key];
+  if (!pack) return;
+  document.getElementById('sidebar-title').textContent = pack.title;
+  document.getElementById('sidebar-subtitle').textContent =
+    `${pack.tools.length} tool${pack.tools.length === 1 ? '' : 's'}`;
+  document.getElementById('sidebar-content').innerHTML = pack.tools.map((t) =>
+    `<li><span class="tool-name">${t.name}</span><div class="tool-desc">${t.desc}</div></li>`
+  ).join('');
+  openSidebar();
+}
+
+function showInfo(key) {
+  const pack = infoMap[key];
+  if (!pack) return;
+  document.getElementById('sidebar-title').textContent = pack.title;
+  document.getElementById('sidebar-subtitle').textContent =
+    `${pack.lines.length} detail${pack.lines.length === 1 ? '' : 's'}`;
+  document.getElementById('sidebar-content').innerHTML = pack.lines.map((l) =>
+    `<li class="info-item"><div class="tool-desc">${l}</div></li>`
+  ).join('');
+  openSidebar();
+}
+
+function onNodeClick(key) {
+  if (toolData[key]) showTools(key);
+  else if (infoMap[key]) showInfo(key);
+}
+
+let selectedAt = 0;
+editor.on('nodeSelected', (id) => {
+  selectedAt = Date.now();
+  const node = editor.getNodeFromId(id);
+  if (node?.data?.key) onNodeClick(node.data.key);
+});
+
+editor.on('nodeMoved', (id) => {
+  layoutNodePorts(id);
+  refreshAllConnections();
+  saveLayout();
+});
+
+editor.on('zoom', () => queueConnectionRefresh());
+editor.on('connectionCreated', () => queueConnectionRefresh());
+
+editor.on('import', () => {
+  queueConnectionRefresh();
+  markMetaConnections();
+});
+
+function saveLayout() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(editor.export()));
+  } catch (_) {}
+}
+
+function loadLayout() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    editor.import(JSON.parse(raw));
+    queueConnectionRefresh();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function fitView() {
+  const wrap = document.getElementById('canvas-wrap');
+  const nodes = document.querySelectorAll('#drawflow .drawflow-node');
+  if (!nodes.length) return;
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  nodes.forEach((n) => {
+    const x = parseFloat(n.style.left) || 0;
+    const y = parseFloat(n.style.top) || 0;
+    const w = n.offsetWidth || 180;
+    const h = n.offsetHeight || 72;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x + w);
+    maxY = Math.max(maxY, y + h);
+  });
+
+  const pad = 60;
+  const bw = maxX - minX + pad * 2;
+  const bh = maxY - minY + pad * 2;
+  const scale = Math.min(
+    wrap.clientWidth / bw,
+    wrap.clientHeight / bh,
+    1
+  ) * 0.95;
+
+  editor.zoom = Math.max(editor.zoom_min, Math.min(scale, 1));
+  editor.pan_x = (wrap.clientWidth - bw * editor.zoom) / 2 - (minX - pad) * editor.zoom;
+  editor.pan_y = (wrap.clientHeight - bh * editor.zoom) / 2 - (minY - pad) * editor.zoom;
+  editor.zoom_refresh();
+  queueConnectionRefresh();
+}
+
+window.addEventListener('resize', () => queueConnectionRefresh());
+
+function resetLayout() {
+  localStorage.removeItem(STORAGE_KEY);
+  location.reload();
+}
+
+document.getElementById('sidebar-close').addEventListener('click', closeSidebar);
+document.getElementById('reset-btn').addEventListener('click', resetLayout);
+document.getElementById('fit-btn').addEventListener('click', fitView);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeSidebar();
+});
+
+const legend = document.getElementById('legend');
+document.getElementById('legend-toggle').addEventListener('click', () => {
+  const hidden = legend.classList.toggle('hidden');
+  document.getElementById('legend-toggle').textContent = hidden ? 'Show legend' : 'Legend';
+});
+
+let spacePan = false;
+const wrap = document.getElementById('canvas-wrap');
+
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !e.target.matches('input, textarea')) {
+    spacePan = true;
+    wrap.style.cursor = 'grab';
+    e.preventDefault();
+  }
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') {
+    spacePan = false;
+    wrap.style.cursor = '';
+  }
+});
+
+wrap.addEventListener('mousedown', (e) => {
+  if (e.button === 1 || (spacePan && e.button === 0)) {
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY, px: editor.pan_x, py: editor.pan_y };
+    const move = (ev) => {
+      editor.pan_x = start.px + (ev.clientX - start.x);
+      editor.pan_y = start.py + (ev.clientY - start.y);
+      editor.zoom_refresh();
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  }
+});
+
+if (!loadLayout()) buildGraph();
+else markMetaConnections();
+setTimeout(() => {
+  queueConnectionRefresh();
+  markMetaConnections();
+  fitView();
+}, 150);
+</script>
 </body>
 </html>
