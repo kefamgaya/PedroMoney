@@ -5,7 +5,7 @@ description = "Pedro — Telegram-first personal finance AI agent"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-authors = [{ name = "Kepha Mgaya" }]
+authors = [{ name = "Kefa Mgaya" }]
 keywords = ["telegram", "finance", "ai-agent", "fastapi", "appwrite", "qdrant"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -39,6 +39,7 @@ dev = [
 Homepage = "https://github.com/kefamgaya/Pedro"
 Repository = "https://github.com/kefamgaya/Pedro"
 Issues = "https://github.com/kefamgaya/Pedro/issues"
+Website = "https://kepha14.dev"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
