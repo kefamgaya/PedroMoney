@@ -26,7 +26,9 @@
 
 Pedro is a **single-owner, Telegram-first AI agent** that tracks personal finances through natural conversation. It uses an LLM brain to understand spending, manage budgets and goals, detect anomalies, forecast cashflow, and learn from corrections — all routed through deterministic finance services with zero hallucination on money math.
 
-**34 tools** across 15 Appwrite collections, running live on Coolify with Qdrant vector memory.
+**34 tools** across 15 Appwrite collections, designed for self-hosting with Qdrant vector memory.
+
+Pedro is open source under the MIT License. It is built as a single-owner personal finance agent, so self-hosters should use their own Telegram bot, Appwrite project, LLM key, and Qdrant instance.
 
 ---
 
@@ -182,13 +184,15 @@ Telegram (aiogram) ──► FastAPI Webhook ──► Orchestrator ──► To
 - Python 3.11+
 - Appwrite 1.7.4 instance (self-hosted or Cloud)
 - Qdrant instance (self-hosted)
-- OpenAI API key (or compatible endpoint)
+- OpenAI-compatible API key and endpoint
 
 ### Installation
 
 ```bash
-git clone https://github.com/kefamgaya/PedroMoney.git
+git clone https://github.com/kefamgaya/Pedro.git
 cd Pedro
+python -m venv .venv
+source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
@@ -205,7 +209,9 @@ Copy `.env.example` to `.env` and fill in:
 | `APPWRITE_PROJECT_ID` | Appwrite project ID |
 | `APPWRITE_API_KEY` | Appwrite API key |
 | `APPWRITE_DATABASE_ID` | Appwrite database ID |
-| `OPENAI_API_KEY` | OpenAI API key |
+| `LLM_API_KEY` | OpenAI-compatible API key |
+| `LLM_BASE_URL` | OpenAI-compatible base URL |
+| `LLM_MODEL` | Chat model name |
 | `QDRANT_URL` | Qdrant gRPC endpoint |
 | `QDRANT_API_KEY` | Qdrant API key |
 
@@ -235,6 +241,56 @@ uvicorn pedro.app.main:app --reload
 docker build -t pedro .
 docker run -d --env-file .env pedro
 ```
+
+Check the app is alive:
+
+```bash
+curl http://127.0.0.1:8000/healthz
+```
+
+### Webhook Setup
+
+Pedro registers the Telegram webhook automatically on startup.
+
+Set one of these before starting the app:
+
+| Variable | Behavior |
+|----------|----------|
+| `TELEGRAM_WEBHOOK_URL` | Full public webhook URL, for example `https://example.com/api/webhook` |
+| `COOLIFY_URL` | Base deploy URL; Pedro appends `/api/webhook` automatically |
+
+The webhook endpoint is:
+
+```text
+POST /api/webhook
+```
+
+Telegram requests must include the secret header configured by `TELEGRAM_WEBHOOK_SECRET`. Pedro ignores messages from any chat except `PEDRO_OWNER_CHAT_ID`.
+
+For local Telegram testing, expose the app through a tunnel and set `TELEGRAM_WEBHOOK_URL` to the tunnel URL plus `/api/webhook`.
+
+### Using Pedro In Telegram
+
+1. Create a Telegram bot with @BotFather and put its token in `TELEGRAM_BOT_TOKEN`.
+2. Set `PEDRO_OWNER_CHAT_ID` to your own Telegram chat ID.
+3. Start Pedro with your `.env` loaded.
+4. Open your bot in Telegram and send `/start`.
+5. Send natural-language finance messages.
+
+Example messages:
+
+```text
+spent 12k on lunch
+got paid 500k salary today
+create a food budget of 200k this month
+how much did I spend this week?
+show my budget status
+create my M-Pesa account with 100k
+I actually spent 10k, not 12k
+delete that last expense
+```
+
+Pedro may ask for confirmation before destructive actions like deleting records.
 
 ### Testing
 
@@ -275,3 +331,7 @@ Pedro runs a background scheduler that sends random check-ins, budget warnings, 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) before submitting changes that affect credentials, webhook validation, or financial operations.

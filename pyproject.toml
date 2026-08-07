@@ -2,7 +2,20 @@
 name = "pedro"
 version = "0.1.0"
 description = "Pedro — Telegram-first personal finance AI agent"
+readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Kepha Mgaya" }]
+keywords = ["telegram", "finance", "ai-agent", "fastapi", "appwrite", "qdrant"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Office/Business :: Financial",
+]
 dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]>=0.27",
@@ -21,6 +34,11 @@ dev = [
   "pytest-asyncio>=0.23",
   "ruff>=0.4",
 ]
+
+[project.urls]
+Homepage = "https://github.com/kefamgaya/Pedro"
+Repository = "https://github.com/kefamgaya/Pedro"
+Issues = "https://github.com/kefamgaya/Pedro/issues"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
