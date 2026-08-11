@@ -184,8 +184,17 @@ def build_memory_store(llm: LLMClient | None) -> MemoryStore:
         return _memory_store
     try:
         client = build_qdrant_client(settings)
+        if settings.embedding_base_url:
+            embed_backend = LLMClient(
+                api_key=settings.embedding_api_key or settings.llm_api_key,
+                base_url=settings.embedding_base_url,
+                model=settings.embedding_model,
+                timeout=settings.llm_timeout,
+            )
+        else:
+            embed_backend = llm
         embedder = EmbeddingClient(
-            llm or _StubBackend(),
+            embed_backend or _StubBackend(),
             model=settings.embedding_model,
             dim=settings.embedding_dim,
         )

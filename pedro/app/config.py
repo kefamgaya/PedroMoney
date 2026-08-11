@@ -33,6 +33,11 @@ class Settings(BaseSettings):
 
     embedding_model: str = "text-embedding-3-small"
     embedding_dim: int = 1536
+    # Optional separate embedding endpoint. When set, embeddings are sent to
+    # this OpenAI-compatible URL instead of the chat provider (useful when
+    # the chat provider has no /embeddings endpoint, e.g. Groq).
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
 
     qdrant_url: str = ""
     qdrant_api_key: str = ""
