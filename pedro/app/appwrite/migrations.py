@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import time
 import warnings
 from datetime import datetime, timezone
 from typing import Any
@@ -154,7 +155,50 @@ async def ensure_collection(
         log.info("collection_created", collection_id=schema.id)
 
     await ensure_attributes(databases, database_id, schema)
+    await wait_attributes_available(databases, database_id, schema)
     await ensure_indexes(databases, database_id, schema)
+
+
+async def wait_attributes_available(
+    databases: Databases,
+    database_id: str,
+    schema: CollectionSchema,
+    timeout: float = 90.0,
+    interval: float = 0.5,
+) -> None:
+    """Wait until every schema attribute reports an ``available`` status.
+
+    Appwrite creates attributes asynchronously in a background worker.
+    Creating an index (or writing documents) against an attribute that is
+    still ``processing`` fails with ``attribute_not_available``. Poll
+    ``list_attributes`` until all attributes settle, then let the caller
+    proceed.
+    """
+    keys = {a.key for a in schema.attributes}
+    if not keys:
+        return
+    deadline = time.monotonic() + timeout
+    while True:
+        result = await _call(
+            databases.list_attributes,
+            database_id=database_id,
+            collection_id=schema.id,
+        )
+        attrs = _extract(result, "attributes", "items")
+        statuses = {_attr_key(a): _attr_status(a) for a in attrs}
+        failed = {k for k in keys if statuses.get(k) == "failed"}
+        if failed:
+            raise RuntimeError(
+                f"Attribute creation failed for: {sorted(failed)}"
+            )
+        pending = {k for k in keys if statuses.get(k) != "available"}
+        if not pending:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"Attributes not available after {timeout}s: {sorted(pending)}"
+            )
+        await asyncio.sleep(interval)
 
 
 async def ensure_attributes(
@@ -279,6 +323,12 @@ def _collection_id(c: Any) -> str:
 
 def _attr_key(a: Any) -> str:
     return _get_id(a, "key", "$id")
+
+
+def _attr_status(a: Any) -> str:
+    if isinstance(a, dict):
+        return str(a.get("status", "") or "")
+    return str(getattr(a, "status", "") or "")
 
 
 def _index_key(i: Any) -> str:

@@ -82,30 +82,35 @@ class _AppwriteStub:
         self.attrs[(kwargs["collection_id"], kwargs["key"])] = {
             "key": kwargs["key"],
             "type": "string",
+            "status": "available",
         }
 
     async def create_integer_attribute(self, **kwargs):
         self.attrs[(kwargs["collection_id"], kwargs["key"])] = {
             "key": kwargs["key"],
             "type": "integer",
+            "status": "available",
         }
 
     async def create_float_attribute(self, **kwargs):
         self.attrs[(kwargs["collection_id"], kwargs["key"])] = {
             "key": kwargs["key"],
             "type": "float",
+            "status": "available",
         }
 
     async def create_boolean_attribute(self, **kwargs):
         self.attrs[(kwargs["collection_id"], kwargs["key"])] = {
             "key": kwargs["key"],
             "type": "boolean",
+            "status": "available",
         }
 
     async def create_datetime_attribute(self, **kwargs):
         self.attrs[(kwargs["collection_id"], kwargs["key"])] = {
             "key": kwargs["key"],
             "type": "datetime",
+            "status": "available",
         }
 
     async def create_index(self, **kwargs):
